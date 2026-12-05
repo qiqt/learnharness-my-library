@@ -21,9 +21,18 @@ There is no build step. When updating, replace `dist/`, keep `data/`, and restar
 
 The ZIP is ready to install in LearnHarness. Reading, search, highlights, and notes need no separate runtime, model download, or API key. The plugin bundles PDF.js 6.3.289 for PDF rendering and text extraction, and includes its own EPUB and FB2 parser. Read-aloud can use voices already available on your system.
 
-If you install local voices from **Listen**, you'll need Python 3.10 or later. The installer downloads Kokoro v1.0 for English (`kokoro-onnx` with ONNX Runtime) and Silero v4 for Russian (PyTorch). You can also enter the URL of an OpenAI-compatible speech service and a key if the service requires one.
-
 When you use a passage in a lesson or generate flashcards, LearnHarness uses its configured model.
+
+## Read aloud
+
+Open a book and choose **Listen → Voices**. You can pick a system voice right away. For local English and Russian voices, choose **Install natural voices (EN+RU)**. The installer needs Python 3.10 or later and downloads these files into `my-library/data/tts/models/`.
+
+- English uses `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin`. **Enable GPU (CUDA)** also downloads `kokoro-v1.0.fp16-gpu.onnx`. [Kokoro model files on GitHub](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)
+- Russian uses Silero v4 with PyTorch. [Download `v4_ru.pt` from Silero](https://models.silero.ai/models/tts/ru/v4_ru.pt)
+
+You can download the same files yourself and put them in that folder with their original filenames. Run **Install natural voices (EN+RU)** afterward to set up the Python packages. The installer reuses the model files you already placed there.
+
+Once installed, choose **Kokoro + Silero (Local)** and pick an English and a Russian voice. The local installer uses the model files listed above. To choose another model, enter an OpenAI-compatible speech service URL, model name, and voice ID in Library settings.
 
 ## Tests
 
