@@ -1,6 +1,5 @@
 'use strict';
-// Packs a clean, portable zip of the Library plugin (dist/ + README.md only—no personal
-// progress, inbox, highlights, or local TTS models) ready to share with a friend.
+// Packages the plugin files, README, and sample screenshots for installation.
 // Usage: node pack.cjs [output.zip]
 const fs = require('fs');
 const path = require('path');
@@ -28,6 +27,8 @@ try {
   if (fs.existsSync(path.join(root, 'README.md'))) {
     fs.copyFileSync(path.join(root, 'README.md'), path.join(pluginCopy, 'README.md'));
   }
+  const screenshots = path.join('docs', 'screenshots');
+  copyDir(path.join(root, screenshots), path.join(pluginCopy, screenshots));
   if (fs.existsSync(outZip)) fs.unlinkSync(outZip);
   const ps = spawnSync('powershell', [
     '-NoProfile', '-Command',

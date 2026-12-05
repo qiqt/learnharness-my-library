@@ -2,6 +2,12 @@
 
 Read PDFs, EPUBs, and FB2 books in LearnHarness. Search a book, save highlights and notes, or select a passage or a page crop to discuss in a lesson. Library keeps your place and can read aloud using your system voices.
 
+## Screenshots
+
+![Library with a recently opened book, the inbox, and subject folders](docs/screenshots/library.png)
+
+![Reader with a saved highlight and separate English and Russian voice installers](docs/screenshots/reader.png)
+
 ## Install
 
 1. Open **Settings → Community plugins** in LearnHarness and copy the plugins folder path.
