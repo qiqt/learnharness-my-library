@@ -1,0 +1,4 @@
+pdf.js (pdfjs-dist, legacy build) is Copyright Mozilla Foundation, licensed under the Apache License 2.0:
+https://github.com/mozilla/pdf.js/blob/master/LICENSE
+Copied unchanged from the LearnHarness desktop app install (files renamed .mjs -> .js so the plugin host serves them as JavaScript).
+standard_fonts carry their own licences (see LICENSE_* files in that folder).

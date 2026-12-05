@@ -1,0 +1,7 @@
+data/
+__pycache__/
+*.py[cod]
+*.zip
+.env
+.env.*
+node_modules/
