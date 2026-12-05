@@ -1,5 +1,5 @@
 'use strict';
-// Packages the plugin files, README, and sample screenshots for installation.
+// Packages the plugin files, README, and accompanying documentation.
 // Usage: node pack.cjs [output.zip]
 const fs = require('fs');
 const path = require('path');
@@ -27,8 +27,7 @@ try {
   if (fs.existsSync(path.join(root, 'README.md'))) {
     fs.copyFileSync(path.join(root, 'README.md'), path.join(pluginCopy, 'README.md'));
   }
-  const screenshots = path.join('docs', 'screenshots');
-  copyDir(path.join(root, screenshots), path.join(pluginCopy, screenshots));
+  copyDir(path.join(root, 'docs'), path.join(pluginCopy, 'docs'));
   const zip = path.join(stageRoot, 'package.zip');
   // LearnHarness's catalog requires forward slashes even for ZIPs made on Windows.
   const archive = spawnSync(process.platform === 'win32' ? 'tar.exe' : 'bsdtar', [

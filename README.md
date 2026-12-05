@@ -13,7 +13,7 @@ Read PDFs, EPUBs, and FB2 books in LearnHarness. Search a book, save highlights 
 ## Install
 
 1. Open **Settings → Community plugins** in LearnHarness and copy the plugins folder path.
-2. Clone this repository into that folder as `my-library`. If you downloaded a ZIP, rename the extracted folder to `my-library`.
+2. Download the [Library release ZIP](https://github.com/qiqt/learnharness-my-library/releases/latest) and extract it into that folder, or clone this repository into it as `my-library`.
 3. Check that the manifest is at `my-library/dist/manifest.json`. Turn on **Community plugins** if needed, click **Refresh**, and enable **Library**.
 4. Open Library's settings and set **Library folder** to the folder containing your subject folders. For example, put a book at `Learning Library/History/Books/Example.epub` and choose `Learning Library`.
 
@@ -56,4 +56,4 @@ With Node.js 22 or later, run:
 
 The tests create their own books and temporary library. Set `CHROME_PATH` if Chrome is installed somewhere other than the default Windows location.
 
-Run `node pack.cjs` on Windows to make an install ZIP. PDF.js and the files it ships with have their own license notices in `dist/assets/pdfjs/`.
+Run `node pack.cjs` on Windows to make an install ZIP. PDF.js and its assets have their license notices in `dist/assets/pdfjs/`. The [Liberation Sans source archive](docs/third-party/fonts-liberation_1.07.4.orig.tar.gz) ships with the ZIP.

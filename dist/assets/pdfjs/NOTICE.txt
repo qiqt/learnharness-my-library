@@ -2,3 +2,9 @@ pdf.js (pdfjs-dist, legacy build) is Copyright Mozilla Foundation, licensed unde
 https://github.com/mozilla/pdf.js/blob/master/LICENSE
 Copied unchanged from the LearnHarness desktop app install (files renamed .mjs -> .js so the plugin host serves them as JavaScript).
 standard_fonts carry their own licences (see LICENSE_* files in that folder).
+
+The bundled Liberation Sans 1.07.4 fonts are licensed under GPL v2 with
+the Liberation font exception. Their source and build scripts accompany
+the distribution in docs/third-party/fonts-liberation_1.07.4.orig.tar.gz.
+Source archive: https://deb.debian.org/debian/pool/main/f/fonts-liberation/fonts-liberation_1.07.4.orig.tar.gz
+SHA-256: ad98b7498dc2992f7f0868f79b65ce4a720a3acdb63ab3f1f1cb6881117a5406
