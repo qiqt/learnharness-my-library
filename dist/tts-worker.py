@@ -14,7 +14,8 @@ import wave
 import numpy as np
 
 MODELS_DIR = sys.argv[1] if len(sys.argv) > 1 else "."
-WANT_DEVICE = (sys.argv[2] if len(sys.argv) > 2 else "auto").lower()
+EN_DEVICE = (sys.argv[2] if len(sys.argv) > 2 else "auto").lower()
+RU_DEVICE = (sys.argv[3] if len(sys.argv) > 3 else EN_DEVICE).lower()
 
 KOKORO_INT8 = os.path.join(MODELS_DIR, "kokoro-v1.0.int8.onnx")
 KOKORO_GPU = os.path.join(MODELS_DIR, "kokoro-v1.0.fp16-gpu.onnx")
@@ -61,17 +62,18 @@ def _setup_cuda_dlls():
     os.environ["PATH"] = existing
 
 
-def _cuda_wanted():
-    return WANT_DEVICE in ("auto", "cuda", "gpu")
+def _cuda_wanted(device):
+    return device in ("auto", "cuda", "gpu")
 
 
 def get_kokoro():
     global _kokoro, _kokoro_device
     if _kokoro is None:
-        _setup_cuda_dlls()
+        if _cuda_wanted(EN_DEVICE):
+            _setup_cuda_dlls()
         import onnxruntime as ort
         ort.set_default_logger_severity(3)
-        if hasattr(ort, "preload_dlls"):
+        if _cuda_wanted(EN_DEVICE) and hasattr(ort, "preload_dlls"):
             try:
                 ort.preload_dlls()
             except Exception:
@@ -79,7 +81,7 @@ def get_kokoro():
         from kokoro_onnx import Kokoro
 
         providers = ort.get_available_providers()
-        use_cuda = _cuda_wanted() and ("CUDAExecutionProvider" in providers)
+        use_cuda = _cuda_wanted(EN_DEVICE) and ("CUDAExecutionProvider" in providers)
         if use_cuda:
             model_path = KOKORO_GPU if os.path.exists(KOKORO_GPU) else KOKORO_INT8
             try:
@@ -104,7 +106,7 @@ def get_silero():
         torch.set_num_threads(min(4, os.cpu_count() or 2))
         importer = torch.package.PackageImporter(SILERO_MODEL)
         model = importer.load_pickle("tts_models", "model")
-        if _cuda_wanted() and torch.cuda.is_available():
+        if _cuda_wanted(RU_DEVICE) and torch.cuda.is_available():
             try:
                 model.to(torch.device("cuda"))
                 _silero = model
@@ -227,6 +229,8 @@ def synthesize(req):
     use_ru = cyr_count > 0 and cyr_count >= lat_count
 
     if use_ru:
+        if RU_DEVICE == "off":
+            raise ValueError("Install Russian voices or select a system voice.")
         clean = normalize_ru(text)
         if not CYRILLIC_RE.search(clean):
             use_ru = False
@@ -239,6 +243,8 @@ def synthesize(req):
             samples = audio.detach().cpu().numpy() if hasattr(audio, "detach") else (audio.cpu().numpy() if hasattr(audio, "cpu") else np.asarray(audio))
             return {"mimeType": "audio/wav", "data": samples_to_wav_b64(samples, sample_rate), "engine": "silero", "device": _silero_device, "applyClientSpeed": True}
 
+    if EN_DEVICE == "off":
+        raise ValueError("Install English voices or select a system voice.")
     kokoro = get_kokoro()
     lang = "en-gb" if en_voice.startswith(("bf_", "bm_")) else "en-us"
     samples, sample_rate = kokoro.create(text, voice=en_voice, speed=speed, lang=lang)

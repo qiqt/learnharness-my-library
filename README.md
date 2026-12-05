@@ -25,14 +25,14 @@ When you use a passage in a lesson or generate flashcards, LearnHarness uses its
 
 ## Read aloud
 
-Open a book and choose **Listen → Voices**. You can pick a system voice right away. For local English and Russian voices, choose **Install natural voices (EN+RU)**. The installer needs Python 3.10 or later and downloads these files into `my-library/data/tts/models/`.
+Open a book and choose **Listen → Voices**. You can pick a system voice right away. Choose **Install English voices** for Kokoro or **Install Russian voices** for Silero. Each button downloads only the files for that language into `my-library/data/tts/models/`. Local voices require Python 3.10 or later.
 
 - English uses `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin`. **Enable GPU (CUDA)** also downloads `kokoro-v1.0.fp16-gpu.onnx`. [Kokoro model files on GitHub](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)
 - Russian uses Silero v4 with PyTorch. [Download `v4_ru.pt` from Silero](https://models.silero.ai/models/tts/ru/v4_ru.pt)
 
-You can download the same files yourself and put them in that folder with their original filenames. Run **Install natural voices (EN+RU)** afterward to set up the Python packages. The installer reuses the model files you already placed there.
+You can download the same files yourself and put them in that folder with their original filenames. Run the install button for that language afterward to set up its Python packages. Library reuses the model files already in the folder.
 
-Once installed, choose **Kokoro + Silero (Local)** and pick an English and a Russian voice. The local installer uses the model files listed above. To choose another model, enter an OpenAI-compatible speech service URL, model name, and voice ID in Library settings.
+Once installed, choose **Local voices** and pick a voice for each language you installed. Library uses a system voice for sentences in English or Russian when the corresponding local voices are missing. To choose another model, enter an OpenAI-compatible speech service URL, model name, and voice ID in Library settings.
 
 ## Tests
 
@@ -41,6 +41,7 @@ With Node.js 22 or later, run:
     node tests/backend.test.cjs
     node tests/reader.test.cjs
     node tests/features.test.cjs
+    node --test tests/local-tts.test.cjs
     node tests/e2e-browser.mjs
 
 The tests create their own books and temporary library. Set `CHROME_PATH` if Chrome is installed somewhere other than the default Windows location.

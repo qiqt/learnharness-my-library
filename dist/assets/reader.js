@@ -1,5 +1,5 @@
 // PDF and ebook reader.
-import { createTtsController, buildRangesForSpan, paintPdfOverlay } from './tts.js';
+import { createTtsController, buildRangesForSpan, paintPdfOverlay, localVoiceLanguage } from './tts.js';
 
 const RANGE_CHUNK = 262144;
 const QUOTE_LIMIT = 4000;
@@ -490,14 +490,23 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     ctx.call('settings-set', { ttsRuVoice: ttsRuSelect.value }).catch(() => {});
   });
 
-  let localTtsStatus = { installed: false, installing: false, stage: '', progress: 0, error: null };
+  let localTtsStatus = { languages: {}, installed: false, installing: false };
   let installPollTimer = 0;
+  let installingLanguage = null;
+
+  const syncVoiceSelection = () => {
+    const engine = ttsEngineSelect.value;
+    ttsVoiceSelect.hidden = engine !== 'system';
+    ttsEnSelect.hidden = engine !== 'local' || !localTtsStatus.languages?.en?.installed;
+    ttsRuSelect.hidden = engine !== 'local' || !localTtsStatus.languages?.ru?.installed;
+    tts.setEngine(engine);
+  };
 
   const syncTtsControls = () => {
     const prev = ttsEngineSelect.value;
     ttsEngineSelect.replaceChildren();
     if (localTtsStatus.installed) {
-      const opt = el(doc, 'option', '', localTtsStatus.gpuEnabled ? 'Kokoro + Silero (GPU)' : 'Kokoro + Silero (Local)');
+      const opt = el(doc, 'option', '', 'Local voices');
       opt.value = 'local';
       ttsEngineSelect.append(opt);
     }
@@ -511,23 +520,22 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     ttsEngineSelect.append(sysOpt);
 
     const allowed = [...ttsEngineSelect.options].map(o => o.value);
-    const chosen = allowed.includes(prev) ? prev : (localTtsStatus.installed ? 'local' : (info && info.ttsConfigured ? 'remote' : 'system'));
-    ttsEngineSelect.value = chosen;
+    ttsEngineSelect.value = allowed.includes(prev) ? prev : allowed[0];
     ttsEngineSelect.hidden = allowed.length <= 1;
-    ttsVoiceSelect.hidden = chosen !== 'system';
-    ttsEnSelect.hidden = chosen !== 'local';
-    ttsRuSelect.hidden = chosen !== 'local';
-    ttsInstallBtn.hidden = localTtsStatus.installed;
-    ttsInstallBtn.disabled = localTtsStatus.installing;
-    ttsInstallBtn.textContent = localTtsStatus.installing && !localTtsStatus.installed
-      ? `${localTtsStatus.stage || 'Installing…'} ${localTtsStatus.progress || 0}%`
-      : 'Install natural voices (EN+RU)';
-    ttsGpuBtn.hidden = !(localTtsStatus.installed && localTtsStatus.gpuName && !localTtsStatus.gpuEnabled);
+    for (const [language, installBtn] of Object.entries(installButtons)) {
+      installBtn.hidden = Boolean(localTtsStatus.languages?.[language]?.installed);
+      installBtn.disabled = localTtsStatus.installing;
+      const progress = localTtsStatus.installing && installingLanguage === language;
+      installBtn.textContent = progress
+        ? `${localTtsStatus.stage || 'Installing…'} ${localTtsStatus.progress || 0}%`
+        : installBtn.dataset.label;
+    }
+    ttsGpuBtn.hidden = !(localTtsStatus.gpuName && localTtsStatus.canEnableGpu);
     ttsGpuBtn.disabled = localTtsStatus.installing;
-    ttsGpuBtn.textContent = localTtsStatus.installing && localTtsStatus.installed
+    ttsGpuBtn.textContent = localTtsStatus.installing && installingLanguage === 'gpu'
       ? `${localTtsStatus.stage || 'Enabling GPU…'} ${localTtsStatus.progress || 0}%`
       : 'Enable GPU (CUDA)';
-    tts.setEngine(chosen);
+    syncVoiceSelection();
   };
 
   const pollLocalInstall = () => {
@@ -535,49 +543,58 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     if (!live()) return;
     ctx.call('tts-local-status').then(st => {
       if (!live()) return;
-      const wasInstalled = localTtsStatus.installed;
-      const wasGpu = localTtsStatus.gpuEnabled;
       localTtsStatus = st;
-      syncTtsControls();
       if (st.installing) {
+        syncTtsControls();
         installPollTimer = win.setTimeout(pollLocalInstall, 1200);
-      } else if (st.error) {
-        tell(st.error, 'error');
-      } else if (st.gpuEnabled && !wasGpu) {
-        tell(`CUDA GPU acceleration enabled on ${st.gpuName || 'NVIDIA GPU'}!`);
-      } else if (st.installed && !wasInstalled) {
-        tell('Kokoro (English) + Silero (Russian) voices are installed and ready!');
+        return;
       }
-    }).catch(() => {});
+
+      const completed = installingLanguage;
+      installingLanguage = null;
+      syncTtsControls();
+      if (st.error) {
+        tell(st.error, 'error');
+      } else if (completed === 'gpu' && st.gpuEnabled) {
+        tell('GPU acceleration is ready.');
+      } else if (st.languages?.[completed]?.installed) {
+        ttsEngineSelect.value = 'local';
+        syncVoiceSelection();
+        tell(completed === 'en' ? 'English voices are ready.' : 'Russian voices are ready.');
+      }
+    }).catch(error => {
+      if (live()) fail(error);
+    });
   };
 
-  const ttsInstallBtn = button('Install natural voices (EN+RU)', async () => {
+  const startVoiceInstall = async (operation, language) => {
+    if (installingLanguage || localTtsStatus.installing) return;
+    installingLanguage = language;
     try {
-      localTtsStatus = await ctx.call('tts-local-install');
+      localTtsStatus = await ctx.call(operation, { language });
+      if (!live()) return;
       syncTtsControls();
       pollLocalInstall();
-    } catch (error) { fail(error); }
-  }, 'mylib-btn');
-  ttsInstallBtn.title = 'Downloads Kokoro-82M (English) + Silero v4 (Russian) (~160 MB) into this plugin’s data folder';
-  ttsInstallBtn.hidden = true;
+    } catch (error) {
+      installingLanguage = null;
+      if (live()) fail(error);
+    }
+  };
 
-  const ttsGpuBtn = button('Enable GPU (CUDA)', async () => {
-    try {
-      localTtsStatus = await ctx.call('tts-local-install-gpu');
-      syncTtsControls();
-      pollLocalInstall();
-    } catch (error) { fail(error); }
-  }, 'mylib-btn');
-  ttsGpuBtn.title = 'Upgrades local TTS to run on your NVIDIA GPU for near-instant speech generation';
+  const installButtons = {};
+  for (const [language, name, model] of [['en', 'English', 'Kokoro'], ['ru', 'Russian', 'Silero']]) {
+    const label = `Install ${name} voices`;
+    const installBtn = button(label, () => startVoiceInstall('tts-local-install', language), 'mylib-btn');
+    installBtn.title = `Download ${model} for ${name} read-aloud`;
+    installBtn.dataset.label = label;
+    installButtons[language] = installBtn;
+  }
+
+  const ttsGpuBtn = button('Enable GPU (CUDA)', () => startVoiceInstall('tts-local-install-gpu', 'gpu'), 'mylib-btn');
+  ttsGpuBtn.title = 'Use an NVIDIA GPU for installed local voices';
   ttsGpuBtn.hidden = true;
 
-  ttsEngineSelect.addEventListener('change', () => {
-    const val = ttsEngineSelect.value;
-    ttsVoiceSelect.hidden = val !== 'system';
-    ttsEnSelect.hidden = val !== 'local';
-    ttsRuSelect.hidden = val !== 'local';
-    tts.setEngine(val);
-  });
+  ttsEngineSelect.addEventListener('change', syncVoiceSelection);
 
   const ttsProgressLabel = el(doc, 'span', 'mylib-meta mylib-tts-status', 'Ready');
   const ttsCloseBtn = button('✕', () => { tts.stop(); ttsBar.hidden = true; root.classList.remove('has-tts'); updateNav(); syncHeadHeight(); }, 'mylib-btn is-quiet');
@@ -586,7 +603,7 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
   // Collapse voice settings on narrow screens.
   let ttsMoreOpen = (win.innerWidth || 1200) > 860;
   const ttsMore = el(doc, 'div', 'mylib-tts-more');
-  ttsMore.append(ttsEngineSelect, ttsEnSelect, ttsRuSelect, ttsVoiceSelect, ttsInstallBtn, ttsGpuBtn);
+  ttsMore.append(ttsEngineSelect, ttsEnSelect, ttsRuSelect, ttsVoiceSelect, ...Object.values(installButtons), ttsGpuBtn);
   const ttsMoreBtn = button('▾ Voices', () => {
     ttsMoreOpen = !ttsMoreOpen;
     syncTtsMore();
@@ -648,6 +665,7 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
       savedTtsSentence = idx;
       savePosition(true);
     },
+    hasLocalVoice: text => Boolean(localTtsStatus.languages?.[localVoiceLanguage(text)]?.installed),
     speakNeural: (text, speed, engine) => ctx.call('tts-speak', {
       text, speed, engine,
       enVoice: ttsEnSelect.value,

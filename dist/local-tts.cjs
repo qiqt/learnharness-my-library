@@ -27,6 +27,11 @@ const MODEL_FILES = [
   },
 ];
 
+const LANGUAGES = {
+  en: { name: 'English', engine: 'Kokoro', module: 'kokoro_onnx', models: MODEL_FILES.slice(0, 2) },
+  ru: { name: 'Russian', engine: 'Silero', module: 'torch', models: MODEL_FILES.slice(2) },
+};
+
 const GPU_MODEL_FILE = {
   name: 'kokoro-v1.0.fp16-gpu.onnx',
   label: 'Kokoro FP16 GPU model (177 MB)',
@@ -70,14 +75,8 @@ function runCommand(cmd, args, opts = {}) {
     const child = spawn(cmd, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
     let stderr = '';
     child.stderr.on('data', d => { stderr = (stderr + d.toString()).slice(-1200); });
-    if (opts.signal) {
-      const onAbort = () => { try { child.kill(); } catch { /* ignore */ } reject(new Error('Cancelled')); };
-      if (opts.signal.aborted) { onAbort(); return; }
-      opts.signal.addEventListener('abort', onAbort, { once: true });
-      child.on('exit', () => opts.signal.removeEventListener('abort', onAbort));
-    }
     child.on('error', reject);
-    child.on('exit', code => {
+    child.on('close', code => {
       if (code === 0) resolve();
       else reject(new Error(`${path.basename(cmd)} failed (${code}): ${stderr.trim() || 'unknown error'}`));
     });
@@ -124,6 +123,7 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
 
   let worker = null;
   let workerReady = null;
+  let rejectWorkerReady = null;
   let nextReqId = 1;
   const pending = new Map();
   let idleTimer = null;
@@ -137,30 +137,61 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
     try { return JSON.parse(fs.readFileSync(readyMarker, 'utf8')); } catch { return null; }
   };
 
-  const hasAllModels = () => MODEL_FILES.every(m => {
-    const f = path.join(modelsDir, m.name);
-    try { return fs.statSync(f).size >= m.minBytes; } catch { return false; }
-  });
-
-  const isInstalled = () => fs.existsSync(venvPython) && fs.existsSync(readyMarker) && hasAllModels();
-  const isGpuEnabled = () => {
-    const m = readMarker();
-    return Boolean(isInstalled() && m && m.cuda);
+  const hasModel = model => {
+    try { return fs.statSync(path.join(modelsDir, model.name)).size >= model.minBytes; }
+    catch { return false; }
   };
 
-  const getStatus = () => ({
-    installed: isInstalled(),
-    installing,
-    stage,
-    progress,
-    error: lastError,
-    gpuName: getGpuName(),
-    gpuEnabled: isGpuEnabled(),
-  });
+  const installedEntries = () => {
+    const marker = readMarker();
+    if (marker?.version === 2) return marker.languages || {};
+    if (marker?.version !== 1) return {};
+    return Object.fromEntries(Object.keys(LANGUAGES).map(language => [
+      language, { cuda: Boolean(marker.cuda), installedAt: marker.installedAt },
+    ]));
+  };
+
+  const languageStatus = () => {
+    const entries = installedEntries();
+    const hasPython = fs.existsSync(venvPython);
+    return Object.fromEntries(Object.entries(LANGUAGES).map(([language, spec]) => {
+      const entry = entries[language];
+      const installed = Boolean(hasPython && entry && spec.models.every(hasModel));
+      const gpuEnabled = installed && Boolean(entry.cuda) && (language !== 'en' || hasModel(GPU_MODEL_FILE));
+      return [language, { installed, gpuEnabled }];
+    }));
+  };
+
+  const writeLanguage = (language, entry) => {
+    const marker = { version: 2, languages: { ...installedEntries(), [language]: entry } };
+    const temp = `${readyMarker}.${process.pid}.part`;
+    fs.writeFileSync(temp, JSON.stringify(marker, null, 2), 'utf8');
+    fs.renameSync(temp, readyMarker);
+  };
+
+  const isInstalled = () => Object.values(languageStatus()).some(entry => entry.installed);
+
+  const getStatus = () => {
+    const languages = languageStatus();
+    const installed = Object.values(languages).filter(entry => entry.installed);
+    return {
+      languages,
+      installed: installed.length > 0,
+      installing,
+      stage,
+      progress,
+      error: lastError,
+      gpuName: getGpuName(),
+      gpuEnabled: installed.some(entry => entry.gpuEnabled),
+      canEnableGpu: installed.some(entry => !entry.gpuEnabled),
+    };
+  };
 
   const killWorker = () => {
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
     if (worker) {
+      rejectWorkerReady?.(new Error('Local speech stopped.'));
+      rejectWorkerReady = null;
       try { worker.kill(); } catch { /* ignore */ }
       worker = null;
       workerReady = null;
@@ -176,14 +207,23 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
   };
 
   const ensureWorker = async () => {
-    if (!isInstalled()) throw new Error('Local Kokoro + Silero voices are not installed yet.');
+    const languages = languageStatus();
+    if (!Object.values(languages).some(entry => entry.installed)) {
+      throw new Error('Install a local voice first.');
+    }
     if (worker && workerReady) {
+      const current = worker;
       await workerReady;
+      if (worker !== current) throw new Error('Local speech stopped.');
       bumpIdle();
-      return worker;
+      return current;
     }
     killWorker();
-    const proc = spawn(venvPython, ['-u', workerScript, modelsDir, isGpuEnabled() ? 'cuda' : 'cpu'], {
+    const devices = Object.values(languages).map(entry => {
+      if (!entry.installed) return 'off';
+      return entry.gpuEnabled ? 'cuda' : 'cpu';
+    });
+    const proc = spawn(venvPython, ['-u', workerScript, modelsDir, ...devices], {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
@@ -193,6 +233,7 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
     let stderrTail = '';
     let resolveReady, rejectReady;
     workerReady = new Promise((res, rej) => { resolveReady = res; rejectReady = rej; });
+    rejectWorkerReady = rejectReady;
 
     proc.stderr.on('data', chunk => { stderrTail = (stderrTail + chunk.toString()).slice(-1000); });
     proc.stdout.on('data', chunk => {
@@ -203,7 +244,11 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
         if (!line) continue;
         let msg;
         try { msg = JSON.parse(line); } catch { continue; }
-        if (msg.ready) { resolveReady(); continue; }
+        if (msg.ready) {
+          if (worker === proc) rejectWorkerReady = null;
+          resolveReady();
+          continue;
+        }
         if (msg.id && pending.has(msg.id)) {
           const entry = pending.get(msg.id);
           pending.delete(msg.id);
@@ -219,6 +264,7 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
       if (worker === proc) {
         const err = new Error(`Local TTS worker exited (${code})${stderrTail ? `: ${stderrTail.trim()}` : ''}`);
         rejectReady(err);
+        rejectWorkerReady = null;
         worker = null;
         workerReady = null;
         for (const { reject } of pending.values()) reject(err);
@@ -227,6 +273,7 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
     });
 
     await workerReady;
+    if (worker !== proc) throw new Error('Local speech stopped.');
     bumpIdle();
     return proc;
   };
@@ -256,124 +303,97 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
     });
   };
 
-  const install = (onProgressUpdate) => {
-    if (installing && installPromise) return installPromise;
+  const runInstall = (task, onUpdate) => {
+    if (installing) return installPromise;
     installing = true;
+    stage = '';
+    progress = 0;
     lastError = null;
     const setStage = (label, pct) => {
       stage = label;
       progress = pct;
-      if (onProgressUpdate) onProgressUpdate(getStatus());
+      onUpdate?.(getStatus());
     };
 
-    installPromise = (async () => {
-      try {
+    installPromise = Promise.resolve().then(() => task(setStage)).catch(error => {
+      lastError = error.message || String(error);
+      stage = '';
+      throw error;
+    }).finally(() => {
+      installing = false;
+      onUpdate?.(getStatus());
+    });
+    return installPromise;
+  };
+
+  const fetchModel = async (model, setStage, start, span) => {
+    if (hasModel(model)) return;
+    setStage(`Downloading ${model.label}…`, start);
+    await downloadFile(model.url, path.join(modelsDir, model.name), pct => {
+      setStage(`Downloading ${model.label} (${pct}%)…`, start + Math.round((pct / 100) * span));
+    }, signal);
+    if (!hasModel(model)) throw new Error(`The download for ${model.name} is incomplete. Try again.`);
+  };
+
+  const install = (language, onUpdate) => {
+    if (!Object.hasOwn(LANGUAGES, language)) throw new Error('Choose English or Russian.');
+    return runInstall(async setStage => {
+      if (languageStatus()[language].installed) return;
+      const spec = LANGUAGES[language];
+      fs.mkdirSync(modelsDir, { recursive: true });
+      if (!fs.existsSync(venvPython)) {
         setStage('Checking Python 3.10+…', 2);
         const py = findSystemPython();
         if (!py) throw new Error('Python 3.10 or newer is required. Install Python from python.org, then click Install again.');
-
-        fs.mkdirSync(modelsDir, { recursive: true });
-        if (!fs.existsSync(venvPython)) {
-          setStage(`Creating isolated Python ${py.version} environment…`, 8);
-          await runCommand(py.cmd, [...py.prefix, '-m', 'venv', venvDir], { signal });
-        }
-
-        setStage('Installing Kokoro ONNX engine…', 20);
-        await runCommand(venvPython, ['-m', 'pip', 'install', '--upgrade', '--no-input', 'kokoro-onnx'], { signal });
-
-        setStage('Installing PyTorch CPU for Silero Russian…', 42);
-        await runCommand(venvPython, ['-m', 'pip', 'install', '--no-input', 'torch', '--index-url', 'https://download.pytorch.org/whl/cpu'], { signal });
-
-        const basePcts = [62, 78, 86];
-        const spanPcts = [16, 8, 10];
-        for (let i = 0; i < MODEL_FILES.length; i += 1) {
-          const m = MODEL_FILES[i];
-          const dest = path.join(modelsDir, m.name);
-          let ok = false;
-          try { ok = fs.statSync(dest).size >= m.minBytes; } catch { ok = false; }
-          if (!ok) {
-            setStage(`Downloading ${m.label}…`, basePcts[i]);
-            await downloadFile(m.url, dest, p => {
-              setStage(`Downloading ${m.label} (${p}%)…`, basePcts[i] + Math.round((p / 100) * spanPcts[i]));
-            }, signal);
-          }
-        }
-
-        setStage('Verifying Kokoro & Silero…', 97);
-        await runCommand(venvPython, ['-c', 'import kokoro_onnx, torch; print("OK")'], { signal });
-        fs.writeFileSync(readyMarker, JSON.stringify({ version: 1, installedAt: new Date().toISOString() }), 'utf8');
-        setStage('Ready (Kokoro EN + Silero RU)', 100);
-      } catch (err) {
-        lastError = err && err.message ? err.message : String(err);
-        stage = '';
-        throw err;
-      } finally {
-        installing = false;
-        if (onProgressUpdate) onProgressUpdate(getStatus());
+        setStage(`Creating a Python ${py.version} environment…`, 8);
+        await runCommand(py.cmd, [...py.prefix, '-m', 'venv', venvDir], { signal });
       }
-    })();
 
-    return installPromise;
+      setStage(`Installing ${spec.engine} for ${spec.name}…`, 25);
+      const packages = language === 'en'
+        ? ['kokoro-onnx']
+        : ['torch', 'numpy', '--index-url', 'https://download.pytorch.org/whl/cpu'];
+      await runCommand(venvPython, ['-m', 'pip', 'install', '--no-input', ...packages], { signal });
+      for (const [index, model] of spec.models.entries()) {
+        await fetchModel(model, setStage, 55 + index * 20, 20);
+      }
+      setStage(`Checking ${spec.engine}…`, 97);
+      await runCommand(venvPython, ['-c', `import ${spec.module}, numpy`], { signal });
+      writeLanguage(language, { cuda: false, installedAt: new Date().toISOString() });
+      killWorker();
+      setStage(`${spec.name} voices are ready`, 100);
+    }, onUpdate);
   };
 
-  const installGpu = (onProgressUpdate) => {
-    if (installing && installPromise) return installPromise;
-    installing = true;
-    lastError = null;
-    const setStage = (label, pct) => {
-      stage = label;
-      progress = pct;
-      if (onProgressUpdate) onProgressUpdate(getStatus());
-    };
+  const installGpu = onUpdate => runInstall(async setStage => {
+    if (!getGpuName()) throw new Error('No NVIDIA CUDA GPU was detected.');
+    const installed = languageStatus();
+    if (!Object.values(installed).some(entry => entry.installed)) {
+      throw new Error('Install a local voice before enabling GPU acceleration.');
+    }
 
-    installPromise = (async () => {
-      try {
-        if (!getGpuName()) throw new Error('No NVIDIA CUDA GPU was detected.');
-        if (!isInstalled()) throw new Error('Install local voices first before enabling GPU acceleration.');
-        killWorker();
+    killWorker();
+    if (installed.ru.installed && !installed.ru.gpuEnabled) {
+      setStage('Installing CUDA PyTorch for Russian voices…', 15);
+      await runCommand(venvPython, ['-m', 'pip', 'install', '--upgrade', '--force-reinstall', '--no-input', 'torch', '--index-url', 'https://download.pytorch.org/whl/cu124'], { signal });
+      await runCommand(venvPython, ['-c', 'import torch; assert torch.cuda.is_available(), "CUDA not available"'], { signal });
+      writeLanguage('ru', { ...installedEntries().ru, cuda: true });
+    }
 
-        setStage('Installing CUDA PyTorch for Silero GPU…', 15);
-        await runCommand(venvPython, ['-m', 'pip', 'install', '--upgrade', '--force-reinstall', '--no-input', 'torch', '--index-url', 'https://download.pytorch.org/whl/cu124'], { signal });
-
-        setStage('Installing ONNX Runtime GPU (CUDA 12) for Kokoro…', 52);
-        await runCommand(venvPython, ['-m', 'pip', 'uninstall', '-y', 'onnxruntime'], { signal }).catch(() => {});
-        await runCommand(venvPython, ['-m', 'pip', 'install', '--upgrade', '--no-input', 'onnxruntime-gpu==1.23.2'], { signal });
-
-        const gpuModelDest = path.join(modelsDir, GPU_MODEL_FILE.name);
-        let hasGpuModel = false;
-        try { hasGpuModel = fs.statSync(gpuModelDest).size >= GPU_MODEL_FILE.minBytes; } catch { hasGpuModel = false; }
-        if (!hasGpuModel) {
-          setStage(`Downloading ${GPU_MODEL_FILE.label}…`, 70);
-          await downloadFile(GPU_MODEL_FILE.url, gpuModelDest, p => {
-            setStage(`Downloading ${GPU_MODEL_FILE.label} (${p}%)…`, 70 + Math.round((p / 100) * 24));
-          }, signal);
-        }
-
-        setStage('Verifying CUDA acceleration…', 96);
-        await runCommand(venvPython, ['-c', 'import torch, onnxruntime as ort; assert torch.cuda.is_available(), "CUDA not available"; assert "CUDAExecutionProvider" in ort.get_available_providers(), "ORT CUDA missing"; print("CUDA OK:", torch.cuda.get_device_name(0))'], { signal });
-
-        const marker = readMarker() || { version: 1, installedAt: new Date().toISOString() };
-        marker.cuda = true;
-        marker.gpuName = getGpuName();
-        marker.cudaInstalledAt = new Date().toISOString();
-        fs.writeFileSync(readyMarker, JSON.stringify(marker), 'utf8');
-        setStage('GPU acceleration ready (CUDA)', 100);
-      } catch (err) {
-        lastError = err && err.message ? err.message : String(err);
-        stage = '';
-        throw err;
-      } finally {
-        installing = false;
-        if (onProgressUpdate) onProgressUpdate(getStatus());
-      }
-    })();
-
-    return installPromise;
-  };
+    if (installed.en.installed && !installed.en.gpuEnabled) {
+      setStage('Installing ONNX Runtime GPU for English voices…', 52);
+      await runCommand(venvPython, ['-m', 'pip', 'install', '--upgrade', '--force-reinstall', '--no-input', 'onnxruntime-gpu[cuda,cudnn]==1.23.2'], { signal });
+      await fetchModel(GPU_MODEL_FILE, setStage, 70, 24);
+      await runCommand(venvPython, ['-c', 'import onnxruntime as ort; ort.preload_dlls(); assert "CUDAExecutionProvider" in ort.get_available_providers(), "ORT CUDA missing"'], { signal });
+      writeLanguage('en', { ...installedEntries().en, cuda: true });
+    }
+    killWorker();
+    setStage('GPU acceleration is ready', 100);
+  }, onUpdate);
 
   if (signal) signal.addEventListener('abort', () => killWorker(), { once: true });
 
-  return { getStatus, isInstalled, isGpuEnabled, install, installGpu, speak, dispose: killWorker };
+  return { getStatus, isInstalled, install, installGpu, speak, dispose: killWorker };
 }
 
 module.exports = { createLocalTtsManager, MODEL_FILES };

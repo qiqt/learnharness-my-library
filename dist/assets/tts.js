@@ -144,6 +144,13 @@ export function paintPdfOverlay(sheetEl, overlayEl, ranges, className) {
   return firstEl;
 }
 
+// Use the same language check as the local speech worker.
+export function localVoiceLanguage(text) {
+  const cyrillic = (text.match(/[А-Яа-яЁё]/g) || []).length;
+  const latin = (text.match(/[A-Za-z]/g) || []).length;
+  return cyrillic > 0 && cyrillic >= latin ? 'ru' : 'en';
+}
+
 /** Pick the best matching system voice for the text's language (Russian vs English). */
 export function pickVoiceForText(voices, text, preferredUri) {
   if (!voices || !voices.length) return null;
@@ -313,6 +320,9 @@ export function createTtsController(win, callbacks) {
     win.speechSynthesis.speak(utt);
   });
 
+  const usesGeneratedAudio = sentence => engine !== 'system'
+    && (engine !== 'local' || callbacks.hasLocalVoice(sentence.text));
+
   const speakSentenceNeural = async (sentence, nextSentence, token) => {
     const cacheKey = `${engine}|${sentence.text}|${rate}`;
     let item;
@@ -327,8 +337,8 @@ export function createTtsController(win, callbacks) {
       URL.revokeObjectURL(item.url);
       return 'cancelled';
     }
-    // Prefetch the next sentence in parallel while this one plays before the current sentence finishes.
-    if (nextSentence) {
+    // Load the next clip while this one plays.
+    if (nextSentence && usesGeneratedAudio(nextSentence)) {
       const nextKey = `${engine}|${nextSentence.text}|${rate}`;
       prefetchCache = { key: nextKey, promise: getNeuralAudio(nextSentence.text, rate).catch(() => null) };
     }
@@ -396,7 +406,7 @@ export function createTtsController(win, callbacks) {
         emitState();
         if (callbacks.onSentenceProgress) callbacks.onSentenceProgress(sentenceIndex, sentences.length);
         try {
-          const outcome = engine !== 'system'
+          const outcome = usesGeneratedAudio(sent)
             ? await speakSentenceNeural(sent, nextSent, token)
             : await speakSentenceSystem(sent, token);
           if (outcome === 'cancelled' || token !== runToken || !playing) return;

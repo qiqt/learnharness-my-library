@@ -939,8 +939,8 @@ exports.activate = ctx => {
 
   // Local Neural TTS (Kokoro EN + Silero RU) & Optional Remote TTS proxy
   ctx.handle('tts-local-status', () => localTts.getStatus());
-  ctx.handle('tts-local-install', () => {
-    void localTts.install(() => changed()).catch(() => {});
+  ctx.handle('tts-local-install', input => {
+    void localTts.install(input?.language ?? 'en', () => changed()).catch(() => {});
     return localTts.getStatus();
   });
   ctx.handle('tts-local-install-gpu', () => {

@@ -203,6 +203,9 @@ try {
     toggleBtn.click();
     await wait(150);
     const moreShownAfterClick = !document.querySelector('.mylib-tts-more').hidden;
+    const installButtons = [...document.querySelectorAll('.mylib-tts-more button')]
+      .filter(button => !button.hidden && button.textContent.startsWith('Install'))
+      .map(button => button.textContent);
     return {
       quoteText: quoteText.slice(0, 60),
       spokenFirst: spoken[0] || '',
@@ -211,12 +214,14 @@ try {
       ttsHeight: Math.round(ttsRect.height),
       moreHiddenNarrow,
       moreShownAfterClick,
+      installButtons,
       statusText,
     };
   })()`);
   console.log('NARROW + LISTEN FROM HERE:', narrowAndListen);
   assert(narrowAndListen.ttsTop >= narrowAndListen.rbarBottom - 1 && narrowAndListen.ttsHeight > 25, 'Listen bar visible below wrapped top bar on narrow screen');
   assert(narrowAndListen.moreHiddenNarrow && narrowAndListen.moreShownAfterClick, 'Voice options spoiler collapses on narrow screens and toggles open');
+  assert.deepEqual(narrowAndListen.installButtons, ['Install English voices', 'Install Russian voices']);
   const sentMatch = /·\s*(\d+)\/(\d+)/.exec(narrowAndListen.statusText);
   assert(sentMatch && Number(sentMatch[1]) > 1, `Listen from here started at sentence > 1 (got: ${narrowAndListen.statusText})`);
   assert(narrowAndListen.spokenFirst.toLowerCase().includes('these issues are managed'), `Spoke the highlighted sentence (got: ${narrowAndListen.spokenFirst})`);
@@ -255,6 +260,45 @@ try {
   assert.strictEqual(resumeCheck.pageVal, '24', 'Reopened directly on saved page 24 (not page 1!)');
   assert(resumeCheck.scrollTop > 5000, `Inner [data-plugin-view-scroll] actually scrolled down to page 24 (scrollTop=${resumeCheck.scrollTop})`);
   assert(resumeCheck.resumedSpoken.toLowerCase().includes('these issues are managed'), `Play resumed from exact saved TTS sentence (got: ${resumeCheck.resumedSpoken})`);
+
+  const { result: { identifier } } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const fetchFromHost = window.fetch.bind(window);
+    window.spoken = [];
+    window.localSpeechRequests = 0;
+    window.speechSynthesis.speak = utterance => window.spoken.push(utterance.text);
+    window.speechSynthesis.cancel = () => {};
+    window.fetch = async (url, options) => {
+      const request = typeof options?.body === 'string' ? JSON.parse(options.body) : {};
+      if (request.operation === 'tts-speak') window.localSpeechRequests++;
+      const original = await fetchFromHost(url, options);
+      if (request.operation !== 'reader-open' || !original.ok) return original;
+      const body = await original.json();
+      body.result.localTts = {
+        installed: true, languages: { en: { installed: true }, ru: { installed: false } },
+      };
+      return Response.json(body);
+    };
+  ` });
+  await send('Page.navigate', { url: `${baseUrl}/?read=${encodeURIComponent('Капитализм')}` });
+  for (let i = 0; i < 80 && (await evalJs('document.title')) !== 'done'; i++) await sleep(250);
+  assert.equal(await evalJs('document.title'), 'done', 'Russian book opened');
+  const fallback = await evalJs(`(async () => {
+    const click = label => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === label).click();
+    click('Listen');
+    const tools = document.querySelector('.mylib-tts-more');
+    const installButtons = [...tools.querySelectorAll('button')]
+      .filter(button => !button.hidden && button.textContent.startsWith('Install'))
+      .map(button => button.textContent);
+    const mode = tools.querySelector('[aria-label="Speech engine"]').value;
+    click('▶ Play');
+    for (let i = 0; i < 30 && !window.spoken.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    return { installButtons, mode, spoken: window.spoken[0], localCalls: window.localSpeechRequests };
+  })()`);
+  assert.equal(fallback.mode, 'local');
+  assert.deepEqual(fallback.installButtons, ['Install Russian voices']);
+  assert.match(fallback.spoken, /[А-Яа-яЁё]/);
+  assert.equal(fallback.localCalls, 0, 'Russian text falls back to system speech with English models only');
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
 
   assert.strictEqual(errors.length, 0, `Browser console/runtime errors: ${errors.join(' | ')}`);
   socket.close();
