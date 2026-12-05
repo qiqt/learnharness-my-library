@@ -203,9 +203,9 @@ try {
     toggleBtn.click();
     await wait(150);
     const moreShownAfterClick = !document.querySelector('.mylib-tts-more').hidden;
-    const installButtons = [...document.querySelectorAll('.mylib-tts-more button')]
-      .filter(button => !button.hidden && button.textContent.startsWith('Install'))
-      .map(button => button.textContent);
+    const languageSelect = document.querySelector('[aria-label="Language to install"]');
+    const installButton = [...document.querySelectorAll('.mylib-tts-more button')]
+      .find(button => button.textContent === 'Install voices');
     return {
       quoteText: quoteText.slice(0, 60),
       spokenFirst: spoken[0] || '',
@@ -214,14 +214,16 @@ try {
       ttsHeight: Math.round(ttsRect.height),
       moreHiddenNarrow,
       moreShownAfterClick,
-      installButtons,
+      languages: [...languageSelect.options].map(option => option.value),
+      installDisabled: installButton.disabled,
       statusText,
     };
   })()`);
   console.log('NARROW + LISTEN FROM HERE:', narrowAndListen);
   assert(narrowAndListen.ttsTop >= narrowAndListen.rbarBottom - 1 && narrowAndListen.ttsHeight > 25, 'Listen bar visible below wrapped top bar on narrow screen');
   assert(narrowAndListen.moreHiddenNarrow && narrowAndListen.moreShownAfterClick, 'Voice options spoiler collapses on narrow screens and toggles open');
-  assert.deepEqual(narrowAndListen.installButtons, ['Install English voices', 'Install Russian voices']);
+  assert.deepEqual(narrowAndListen.languages, ['', 'en', 'ru']);
+  assert(narrowAndListen.installDisabled, 'Choose a language before downloading voices');
   const sentMatch = /·\s*(\d+)\/(\d+)/.exec(narrowAndListen.statusText);
   assert(sentMatch && Number(sentMatch[1]) > 1, `Listen from here started at sentence > 1 (got: ${narrowAndListen.statusText})`);
   assert(narrowAndListen.spokenFirst.toLowerCase().includes('these issues are managed'), `Spoke the highlighted sentence (got: ${narrowAndListen.spokenFirst})`);
@@ -265,17 +267,25 @@ try {
     const fetchFromHost = window.fetch.bind(window);
     window.spoken = [];
     window.localSpeechRequests = 0;
+    window.voiceInstallRequests = [];
+    const localTts = {
+      installed: true, languages: { en: { installed: true }, ru: { installed: false } },
+    };
     window.speechSynthesis.speak = utterance => window.spoken.push(utterance.text);
     window.speechSynthesis.cancel = () => {};
     window.fetch = async (url, options) => {
       const request = typeof options?.body === 'string' ? JSON.parse(options.body) : {};
       if (request.operation === 'tts-speak') window.localSpeechRequests++;
+      if (request.operation === 'tts-local-install') {
+        window.voiceInstallRequests.push(request.input.language);
+        localTts.languages.ru.installed = true;
+        return Response.json({ result: localTts });
+      }
+      if (request.operation === 'tts-local-status') return Response.json({ result: localTts });
       const original = await fetchFromHost(url, options);
       if (request.operation !== 'reader-open' || !original.ok) return original;
       const body = await original.json();
-      body.result.localTts = {
-        installed: true, languages: { en: { installed: true }, ru: { installed: false } },
-      };
+      body.result.localTts = localTts;
       return Response.json(body);
     };
   ` });
@@ -286,18 +296,29 @@ try {
     const click = label => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === label).click();
     click('Listen');
     const tools = document.querySelector('.mylib-tts-more');
-    const installButtons = [...tools.querySelectorAll('button')]
-      .filter(button => !button.hidden && button.textContent.startsWith('Install'))
-      .map(button => button.textContent);
+    const languageSelect = tools.querySelector('[aria-label="Language to install"]');
+    const languages = [...languageSelect.options].map(option => option.value);
     const mode = tools.querySelector('[aria-label="Speech engine"]').value;
     click('▶ Play');
     for (let i = 0; i < 30 && !window.spoken.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
-    return { installButtons, mode, spoken: window.spoken[0], localCalls: window.localSpeechRequests };
+    return { languages, mode, spoken: window.spoken[0], localCalls: window.localSpeechRequests };
   })()`);
   assert.equal(fallback.mode, 'local');
-  assert.deepEqual(fallback.installButtons, ['Install Russian voices']);
+  assert.deepEqual(fallback.languages, ['', 'ru']);
   assert.match(fallback.spoken, /[А-Яа-яЁё]/);
   assert.equal(fallback.localCalls, 0, 'Russian text falls back to system speech with English models only');
+  const installCheck = await evalJs(`(async () => {
+    const languages = document.querySelector('[aria-label="Language to install"]');
+    languages.value = 'ru';
+    languages.dispatchEvent(new Event('change'));
+    const button = [...document.querySelectorAll('.mylib-tts-more button')]
+      .find(button => button.textContent === 'Install voices');
+    button.click();
+    for (let i = 0; i < 30 && !languages.hidden; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    return { requests: window.voiceInstallRequests, pickerHidden: languages.hidden && button.hidden };
+  })()`);
+  assert.deepEqual(installCheck.requests, ['ru']);
+  assert(installCheck.pickerHidden, 'The installer is hidden once all languages are available');
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
 
   assert.strictEqual(errors.length, 0, `Browser console/runtime errors: ${errors.join(' | ')}`);

@@ -426,7 +426,7 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
   const populateVoices = () => {
     const prev = ttsVoiceSelect.value || 'auto';
     ttsVoiceSelect.replaceChildren();
-    const autoOpt = el(doc, 'option', '', 'Auto voice (EN/RU)');
+    const autoOpt = el(doc, 'option', '', 'Automatic voice');
     autoOpt.value = 'auto';
     ttsVoiceSelect.append(autoOpt);
     const voices = win.speechSynthesis && win.speechSynthesis.getVoices ? win.speechSynthesis.getVoices() : [];
@@ -502,6 +502,10 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     tts.setEngine(engine);
   };
 
+  const syncVoiceInstallButton = () => {
+    installVoicesBtn.disabled = installLanguageSelect.disabled || !installLanguageSelect.value;
+  };
+
   const syncTtsControls = () => {
     const prev = ttsEngineSelect.value;
     ttsEngineSelect.replaceChildren();
@@ -522,14 +526,24 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     const allowed = [...ttsEngineSelect.options].map(o => o.value);
     ttsEngineSelect.value = allowed.includes(prev) ? prev : allowed[0];
     ttsEngineSelect.hidden = allowed.length <= 1;
-    for (const [language, installBtn] of Object.entries(installButtons)) {
-      installBtn.hidden = Boolean(localTtsStatus.languages?.[language]?.installed);
-      installBtn.disabled = localTtsStatus.installing;
-      const progress = localTtsStatus.installing && installingLanguage === language;
-      installBtn.textContent = progress
-        ? `${localTtsStatus.stage || 'Installing…'} ${localTtsStatus.progress || 0}%`
-        : installBtn.dataset.label;
+    const selection = installLanguageSelect.value;
+    const available = VOICE_LANGUAGES.filter(([language]) => !localTtsStatus.languages?.[language]?.installed);
+    const placeholder = el(doc, 'option', '', 'Add a language…');
+    placeholder.value = '';
+    installLanguageSelect.replaceChildren(placeholder);
+    for (const [language, label] of available) {
+      const option = el(doc, 'option', '', label);
+      option.value = language;
+      installLanguageSelect.append(option);
     }
+    installLanguageSelect.value = available.some(([language]) => language === selection) ? selection : '';
+    installLanguageSelect.hidden = available.length === 0;
+    installLanguageSelect.disabled = localTtsStatus.installing;
+    installVoicesBtn.hidden = installLanguageSelect.hidden;
+    installVoicesBtn.textContent = localTtsStatus.installing && installingLanguage && installingLanguage !== 'gpu'
+      ? `${localTtsStatus.stage || 'Installing…'} ${localTtsStatus.progress || 0}%`
+      : 'Install voices';
+    syncVoiceInstallButton();
     ttsGpuBtn.hidden = !(localTtsStatus.gpuName && localTtsStatus.canEnableGpu);
     ttsGpuBtn.disabled = localTtsStatus.installing;
     ttsGpuBtn.textContent = localTtsStatus.installing && installingLanguage === 'gpu'
@@ -581,14 +595,14 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     }
   };
 
-  const installButtons = {};
-  for (const [language, name, model] of [['en', 'English', 'Kokoro'], ['ru', 'Russian', 'Silero']]) {
-    const label = `Install ${name} voices`;
-    const installBtn = button(label, () => startVoiceInstall('tts-local-install', language), 'mylib-btn');
-    installBtn.title = `Download ${model} for ${name} read-aloud`;
-    installBtn.dataset.label = label;
-    installButtons[language] = installBtn;
-  }
+  const VOICE_LANGUAGES = [['en', 'English (Kokoro)'], ['ru', 'Russian (Silero)']];
+  const installLanguageSelect = el(doc, 'select', 'mylib-select');
+  installLanguageSelect.setAttribute('aria-label', 'Language to install');
+  installLanguageSelect.addEventListener('change', syncVoiceInstallButton);
+  const installVoicesBtn = button('Install voices', () => {
+    if (installLanguageSelect.value) return startVoiceInstall('tts-local-install', installLanguageSelect.value);
+  }, 'mylib-btn');
+  installVoicesBtn.disabled = true;
 
   const ttsGpuBtn = button('Enable GPU (CUDA)', () => startVoiceInstall('tts-local-install-gpu', 'gpu'), 'mylib-btn');
   ttsGpuBtn.title = 'Use an NVIDIA GPU for installed local voices';
@@ -603,7 +617,7 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
   // Collapse voice settings on narrow screens.
   let ttsMoreOpen = (win.innerWidth || 1200) > 860;
   const ttsMore = el(doc, 'div', 'mylib-tts-more');
-  ttsMore.append(ttsEngineSelect, ttsEnSelect, ttsRuSelect, ttsVoiceSelect, ...Object.values(installButtons), ttsGpuBtn);
+  ttsMore.append(ttsEngineSelect, ttsEnSelect, ttsRuSelect, ttsVoiceSelect, installLanguageSelect, installVoicesBtn, ttsGpuBtn);
   const ttsMoreBtn = button('▾ Voices', () => {
     ttsMoreOpen = !ttsMoreOpen;
     syncTtsMore();
