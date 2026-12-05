@@ -31,6 +31,7 @@ const backend = require('../dist/backend.cjs');
   assert(music && music.canRead, 'EPUB readable');
   const epubInfo = handlers['reader-open']({ key: music.key });
   assert(epubInfo.ebook && epubInfo.ebook.format === 'epub', 'ebook metadata present');
+  assert.equal(epubInfo.bookLanguage, 'en');
   assert(epubInfo.ebook.total === 10, 'EPUB has chapters');
   assert(epubInfo.ebook.outline.length === 10, 'EPUB has TOC');
   let foundImg = null;
@@ -50,6 +51,7 @@ const backend = require('../dist/backend.cjs');
   const cap = find('Капитализм');
   const fb2Info = handlers['reader-open']({ key: cap.key });
   assert(fb2Info.ebook && fb2Info.ebook.format === 'fb2' && fb2Info.ebook.outline.length === 8, 'FB2 metadata + TOC');
+  assert.equal(fb2Info.bookLanguage, 'ru');
   const fb2Sec1 = handlers['ebook-section']({ key: cap.key, position: 1 });
   const fb2ImgBlock = fb2Sec1.blocks.find(b => b.type === 'image');
   assert(fb2ImgBlock, 'FB2 cover image block present');
@@ -60,6 +62,15 @@ const backend = require('../dist/backend.cjs');
 
   // 3. PDF search + highlights & notes CRUD + lastOpened & scroll persistence
   const go = find('Concurrency in Go');
+  assert.equal(handlers['reader-open']({ key: go.key }).bookLanguage, '');
+  handlers['reader-language']({ key: go.key, language: 'fr' });
+  handlers['reader-position']({ key: go.key, position: 1, total: pageCount, unit: 'page' });
+  assert.equal(handlers['reader-open']({ key: go.key }).readingLanguage, 'fr');
+  assert.equal(handlers['reader-open']({ key: cap.key }).readingLanguage, 'auto');
+  handlers['reader-language']({ key: go.key, language: 'auto' });
+  assert.equal(handlers['reader-open']({ key: go.key }).readingLanguage, 'auto');
+  handlers['settings-set']({ ttsLocalVoice: { language: 'es', voice: 'em_santa' } });
+  assert.equal(handlers['reader-open']({ key: go.key }).localVoices.es, 'em_santa');
   const pdfSearch = handlers['reader-search']({ key: go.key, query: 'deadlock' });
   assert(pdfSearch.searchable && pdfSearch.unit === 'page' && pdfSearch.total >= 5, 'PDF text search works');
 

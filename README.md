@@ -6,7 +6,7 @@ Read PDFs, EPUBs, and FB2 books in LearnHarness. Search a book, save highlights 
 
 ![Library with a recently opened book, the inbox, and subject folders](docs/screenshots/library.png)
 
-![Reader with a saved highlight and a language dropdown for local voices](docs/screenshots/reader.png)
+![Reader using a French book’s language with the Siwis voice and a saved highlight](docs/screenshots/reader.png)
 
 ## Install
 
@@ -20,7 +20,7 @@ There is no build step. When updating, replace `dist/`, keep `data/`, and restar
 ## Use it
 
 - Library can create Markdown copies in each subject's `Text/` folder. These copies let LearnHarness read the text in a lesson. Image-only PDFs can be viewed and cropped in the reader.
-- Use **Listen** to read aloud. The optional English Kokoro and Russian Silero voices require Python 3.10 or later and a model download. You can also configure an OpenAI-compatible speech service.
+- Use **Listen** to read aloud. Choose a system voice, install local voices, or configure an OpenAI-compatible speech service.
 - Use **Make flashcards** on your saved highlights with LearnHarness's Flashcards plugin enabled.
 
 ## Requirements
@@ -31,14 +31,16 @@ When you use a passage in a lesson or generate flashcards, LearnHarness uses its
 
 ## Read aloud
 
-Open a book and choose **Listen → Voices**. You can pick a system voice right away. For local voices, open **Add a language…**, choose **English (Kokoro)** or **Russian (Silero)**, and click **Install voices**. Library downloads the files for the selected language into `my-library/data/tts/models/`. Local voices require Python 3.10 or later.
+Open a book and choose **Listen → Voices**. **Reading language** uses the language listed in an EPUB or FB2 when Library supports it. You can choose a language yourself for any book, including PDFs. Library saves that choice for the book. When no language is set or found, Library uses Russian for predominantly Cyrillic text and English otherwise.
 
-- English uses `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin`. **Enable GPU (CUDA)** also downloads `kokoro-v1.0.fp16-gpu.onnx`. [Kokoro model files on GitHub](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)
+You can pick a system voice right away. For local voices, choose **Add a language…** and click **Install voices**. Local voices require Python 3.10 or later. Model files go into `my-library/data/tts/models/`.
+
+- English, Spanish, French, Italian, and Brazilian Portuguese share `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin`. Installing any one of them makes all five available. **Enable GPU (CUDA)** adds `kokoro-v1.0.fp16-gpu.onnx` for Kokoro. [Kokoro model files](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0) · [Kokoro voice credits](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md)
 - Russian uses Silero v4 with PyTorch. [Download `v4_ru.pt` from Silero](https://models.silero.ai/models/tts/ru/v4_ru.pt)
 
 You can download the same files yourself and put them in that folder with their original filenames. Select that language and click **Install voices** to set up its Python packages. Library reuses the model files already in the folder.
 
-Once installed, choose **Local voices** and pick a voice for each language you installed. Library uses a system voice for sentences in English or Russian when the corresponding local voices are missing. To choose another model, enter an OpenAI-compatible speech service URL, model name, and voice ID in Library settings.
+Once installed, choose **Local voices** and pick a voice for the reading language. Library uses a matching system voice when one is available and the local voice for that language is missing. To choose another model, enter an OpenAI-compatible speech service URL, model name, and voice ID in Library settings.
 
 ## Tests
 

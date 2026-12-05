@@ -89,7 +89,7 @@ function epub() {
   const files = {
     mimetype: 'application/epub+zip',
     'META-INF/container.xml': '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-    'book.opf': '<package version="3.0"><metadata><dc:title>Music Theory for Beginners</dc:title></metadata><manifest>' + items +
+    'book.opf': '<package version="3.0"><metadata><dc:title>Music Theory for Beginners</dc:title><dc:language>en-US</dc:language></metadata><manifest>' + items +
       '<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/><item id="dot" href="dot.png" media-type="image/png"/></manifest><spine>' + spine + '</spine></package>',
     'nav.xhtml': '<nav epub:type="toc"><ol>' + links + '</ol></nav>',
     'dot.png': image,
@@ -114,7 +114,7 @@ function fixtureLibrary(dataDirectory) {
   fs.writeFileSync(path.join(books, 'Patterns - скан.pdf'), pdf(false));
   fs.writeFileSync(path.join(books, 'Music Theory for Beginners.epub'), epub());
   const sections = Array.from({ length: 8 }, (_, i) => '<section><title><p>Глава ' + (i + 1) + '</p></title><image l:href="#dot"/><p>Капитализм обсуждается в этой главе.</p></section>').join('');
-  const fb2 = '<FictionBook xmlns:l="http://www.w3.org/1999/xlink"><body>' + sections +
+  const fb2 = '<FictionBook xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><lang>rus</lang></title-info></description><body>' + sections +
     '</body><binary id="dot" content-type="image/png">' + image.toString('base64') + '</binary></FictionBook>';
   fs.writeFileSync(path.join(books, 'Капитализм.fb2'), fb2);
   fs.writeFileSync(path.join(books, 'Patterns.fb2'), fb2);

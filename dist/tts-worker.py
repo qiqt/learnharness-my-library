@@ -24,6 +24,13 @@ SILERO_MODEL = os.path.join(MODELS_DIR, "v4_ru.pt")
 
 CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
 LATIN_RE = re.compile(r"[A-Za-z]")
+KOKORO_LANGUAGES = {
+    "en": ("en-us", "af_heart", ("af_", "am_", "bf_", "bm_")),
+    "es": ("es", "ef_dora", ("ef_", "em_")),
+    "fr": ("fr-fr", "ff_siwis", ("ff_",)),
+    "it": ("it", "if_sara", ("if_", "im_")),
+    "pt": ("pt-br", "pf_dora", ("pf_", "pm_")),
+}
 
 _kokoro = None
 _kokoro_device = "cpu"
@@ -219,35 +226,42 @@ def synthesize(req):
     text = str(req.get("text") or "").strip()
     if not text:
         raise ValueError("Empty text")
-    en_voice = str(req.get("enVoice") or "af_heart")
-    ru_voice = str(req.get("ruVoice") or "xenia")
+    voice = str(req.get("voice") or "")
     speed = float(req.get("speed") or 1.0)
     speed = max(0.5, min(2.0, speed))
 
     cyr_count = len(CYRILLIC_RE.findall(text))
     lat_count = len(LATIN_RE.findall(text))
-    use_ru = cyr_count > 0 and cyr_count >= lat_count
+    language = req.get("language") or ("ru" if cyr_count > 0 and cyr_count >= lat_count else "en")
 
-    if use_ru:
+    if language == "ru":
         if RU_DEVICE == "off":
             raise ValueError("Install Russian voices or select a system voice.")
         clean = normalize_ru(text)
-        if not CYRILLIC_RE.search(clean):
-            use_ru = False
-        else:
-            model = get_silero()
-            valid_speakers = {"aidar", "baya", "kseniya", "xenia", "eugene"}
-            speaker = ru_voice if ru_voice in valid_speakers else "xenia"
-            sample_rate = 48000
-            audio = model.apply_tts(text=clean, speaker=speaker, sample_rate=sample_rate, put_accent=True, put_yo=True)
-            samples = audio.detach().cpu().numpy() if hasattr(audio, "detach") else (audio.cpu().numpy() if hasattr(audio, "cpu") else np.asarray(audio))
-            return {"mimeType": "audio/wav", "data": samples_to_wav_b64(samples, sample_rate), "engine": "silero", "device": _silero_device, "applyClientSpeed": True}
+        model = get_silero()
+        speaker = voice or req.get("ruVoice")
+        if speaker not in {"aidar", "baya", "kseniya", "xenia", "eugene"}:
+            speaker = "xenia"
+        sample_rate = 48000
+        audio = model.apply_tts(text=clean, speaker=speaker, sample_rate=sample_rate, put_accent=True, put_yo=True)
+        samples = audio.detach().cpu().numpy() if hasattr(audio, "detach") else (audio.cpu().numpy() if hasattr(audio, "cpu") else np.asarray(audio))
+        return {"mimeType": "audio/wav", "data": samples_to_wav_b64(samples, sample_rate), "engine": "silero", "device": _silero_device, "applyClientSpeed": True}
 
     if EN_DEVICE == "off":
-        raise ValueError("Install English voices or select a system voice.")
+        raise ValueError("Install Kokoro voices or select a system voice.")
+    if language not in KOKORO_LANGUAGES:
+        raise ValueError("Choose a supported language.")
+    lang, default_voice, prefixes = KOKORO_LANGUAGES[language]
+    if language == "en" and not voice:
+        voice = str(req.get("enVoice") or "")
+    if not voice.startswith(prefixes):
+        voice = default_voice
+    if language == "en" and voice.startswith(("bf_", "bm_")):
+        lang = "en-gb"
     kokoro = get_kokoro()
-    lang = "en-gb" if en_voice.startswith(("bf_", "bm_")) else "en-us"
-    samples, sample_rate = kokoro.create(text, voice=en_voice, speed=speed, lang=lang)
+    if voice not in kokoro.get_voices():
+        voice = default_voice
+    samples, sample_rate = kokoro.create(text, voice=voice, speed=speed, lang=lang)
     return {"mimeType": "audio/wav", "data": samples_to_wav_b64(samples, sample_rate), "engine": "kokoro", "device": _kokoro_device, "applyClientSpeed": False}
 
 

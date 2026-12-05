@@ -222,7 +222,7 @@ try {
   console.log('NARROW + LISTEN FROM HERE:', narrowAndListen);
   assert(narrowAndListen.ttsTop >= narrowAndListen.rbarBottom - 1 && narrowAndListen.ttsHeight > 25, 'Listen bar visible below wrapped top bar on narrow screen');
   assert(narrowAndListen.moreHiddenNarrow && narrowAndListen.moreShownAfterClick, 'Voice options spoiler collapses on narrow screens and toggles open');
-  assert.deepEqual(narrowAndListen.languages, ['', 'en', 'ru']);
+  assert.deepEqual(narrowAndListen.languages, ['', 'en', 'es', 'fr', 'it', 'pt', 'ru']);
   assert(narrowAndListen.installDisabled, 'Choose a language before downloading voices');
   const sentMatch = /·\s*(\d+)\/(\d+)/.exec(narrowAndListen.statusText);
   assert(sentMatch && Number(sentMatch[1]) > 1, `Listen from here started at sentence > 1 (got: ${narrowAndListen.statusText})`);
@@ -266,16 +266,21 @@ try {
   const { result: { identifier } } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
     const fetchFromHost = window.fetch.bind(window);
     window.spoken = [];
-    window.localSpeechRequests = 0;
+    window.localSpeechRequests = [];
     window.voiceInstallRequests = [];
-    const localTts = {
-      installed: true, languages: { en: { installed: true }, ru: { installed: false } },
-    };
-    window.speechSynthesis.speak = utterance => window.spoken.push(utterance.text);
+    let localTts;
+    window.speechSynthesis.speak = utterance => window.spoken.push({ text: utterance.text, locale: utterance.lang });
     window.speechSynthesis.cancel = () => {};
+    window.Audio = class {
+      play() { return Promise.resolve(); }
+      pause() {}
+    };
     window.fetch = async (url, options) => {
       const request = typeof options?.body === 'string' ? JSON.parse(options.body) : {};
-      if (request.operation === 'tts-speak') window.localSpeechRequests++;
+      if (request.operation === 'tts-speak') {
+        window.localSpeechRequests.push(request.input);
+        return Response.json({ result: { data: 'AA==', mimeType: 'audio/wav' } });
+      }
       if (request.operation === 'tts-local-install') {
         window.voiceInstallRequests.push(request.input.language);
         localTts.languages.ru.installed = true;
@@ -285,6 +290,9 @@ try {
       const original = await fetchFromHost(url, options);
       if (request.operation !== 'reader-open' || !original.ok) return original;
       const body = await original.json();
+      localTts = body.result.localTts;
+      localTts.installed = true;
+      for (const spec of Object.values(localTts.languages)) spec.installed = spec.pack === 'en';
       body.result.localTts = localTts;
       return Response.json(body);
     };
@@ -301,12 +309,26 @@ try {
     const mode = tools.querySelector('[aria-label="Speech engine"]').value;
     click('▶ Play');
     for (let i = 0; i < 30 && !window.spoken.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
-    return { languages, mode, spoken: window.spoken[0], localCalls: window.localSpeechRequests };
+    const readingLanguage = tools.querySelector('[aria-label="Reading language"]').selectedOptions[0].textContent;
+    return { languages, mode, readingLanguage, spoken: window.spoken[0], localCalls: window.localSpeechRequests.length };
   })()`);
   assert.equal(fallback.mode, 'local');
   assert.deepEqual(fallback.languages, ['', 'ru']);
-  assert.match(fallback.spoken, /[А-Яа-яЁё]/);
+  assert.equal(fallback.readingLanguage, 'Use book language · Russian');
+  assert.match(fallback.spoken.text, /[А-Яа-яЁё]/);
+  assert.equal(fallback.spoken.locale, 'ru-RU');
   assert.equal(fallback.localCalls, 0, 'Russian text falls back to system speech with English models only');
+  const override = await evalJs(`(async () => {
+    const selector = document.querySelector('[aria-label="Reading language"]');
+    selector.value = 'fr';
+    selector.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 30 && (selector.disabled || !window.localSpeechRequests.length); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const voice = document.querySelector('[aria-label="Local voice"]');
+    return { requestLanguage: window.localSpeechRequests[0]?.language, voice: voice.value, visible: !voice.hidden };
+  })()`);
+  assert.deepEqual(override, { requestLanguage: 'fr', voice: 'ff_siwis', visible: true });
   const installCheck = await evalJs(`(async () => {
     const languages = document.querySelector('[aria-label="Language to install"]');
     languages.value = 'ru';

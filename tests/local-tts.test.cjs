@@ -51,12 +51,16 @@ test('install voice languages independently and recognize older installs', async
 
   const manager = createLocalTtsManager({ dataDirectory });
   assert.equal(manager.getStatus().installed, false);
-  await manager.install('en');
+  await manager.install('es');
   assert.deepEqual(fetched, ['kokoro-v1.0.int8.onnx', 'voices-v1.0.bin']);
   assert(spawned.some(args => args.includes('kokoro-onnx')));
   assert(!spawned.some(args => args.includes('torch')));
   assert(manager.getStatus().languages.en.installed);
   assert(!manager.getStatus().languages.ru.installed);
+  assert(['es', 'fr', 'it', 'pt'].every(language => manager.getStatus().languages[language].installed));
+  const commandsAfterKokoro = spawned.length;
+  await manager.install('fr');
+  assert.equal(spawned.length, commandsAfterKokoro, 'The same Kokoro setup serves every installed language');
 
   await manager.installGpu();
   assert.equal(fetched.at(-1), 'kokoro-v1.0.fp16-gpu.onnx');
@@ -76,8 +80,7 @@ test('install voice languages independently and recognize older installs', async
 
   fs.writeFileSync(path.join(tts, 'ready.json'), JSON.stringify({ version: 1, cuda: true }));
   const upgraded = createLocalTtsManager({ dataDirectory });
-  assert.deepEqual(upgraded.getStatus().languages, {
-    en: { installed: true, gpuEnabled: true },
-    ru: { installed: true, gpuEnabled: true },
-  });
+  const legacyLanguages = Object.values(upgraded.getStatus().languages);
+  assert.equal(legacyLanguages.length, 6);
+  assert(legacyLanguages.every(language => language.installed && language.gpuEnabled));
 });

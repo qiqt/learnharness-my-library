@@ -122,6 +122,8 @@
 }
 .mylib-tts-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
 .mylib-tts-more { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding-top: 6px; border-top: 1px solid var(--border, #333); }
+.mylib-tts-setting { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.mylib-tts-setting:not(:has(> :not([hidden]))) { display: none; }
 .mylib-tts-toggle { padding: 3px 8px; font-size: 12px; }
 .mylib-tts-status { margin-left: auto; font-size: 12px; }
 

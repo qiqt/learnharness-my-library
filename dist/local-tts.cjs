@@ -9,13 +9,13 @@ const { pipeline } = require('stream/promises');
 const MODEL_FILES = [
   {
     name: 'kokoro-v1.0.int8.onnx',
-    label: 'Kokoro English model (92 MB)',
+    label: 'Kokoro model (92 MB)',
     url: 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx',
     minBytes: 40 * 1024 * 1024,
   },
   {
     name: 'voices-v1.0.bin',
-    label: 'Kokoro English voices (28 MB)',
+    label: 'Kokoro voice pack (28 MB)',
     url: 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin',
     minBytes: 10 * 1024 * 1024,
   },
@@ -27,10 +27,37 @@ const MODEL_FILES = [
   },
 ];
 
-const LANGUAGES = {
-  en: { name: 'English', engine: 'Kokoro', module: 'kokoro_onnx', models: MODEL_FILES.slice(0, 2) },
-  ru: { name: 'Russian', engine: 'Silero', module: 'torch', models: MODEL_FILES.slice(2) },
+const PACKS = {
+  en: { name: 'Kokoro', module: 'kokoro_onnx', models: MODEL_FILES.slice(0, 2) },
+  ru: { name: 'Silero', module: 'torch', models: MODEL_FILES.slice(2) },
 };
+
+const VOICE_LANGUAGES = {
+  en: { name: 'English', locale: 'en-US', pack: 'en', voices: [
+    ['af_heart', 'Heart (US)'], ['af_bella', 'Bella (US)'], ['af_nicole', 'Nicole (US)'],
+    ['af_sky', 'Sky (US)'], ['am_michael', 'Michael (US)'], ['am_adam', 'Adam (US)'],
+    ['bf_emma', 'Emma (UK)'], ['bm_george', 'George (UK)'],
+  ] },
+  es: { name: 'Spanish', locale: 'es', pack: 'en', voices: [
+    ['ef_dora', 'Dora'], ['em_alex', 'Alex'], ['em_santa', 'Santa'],
+  ] },
+  fr: { name: 'French', locale: 'fr-FR', pack: 'en', voices: [['ff_siwis', 'Siwis']] },
+  it: { name: 'Italian', locale: 'it-IT', pack: 'en', voices: [['if_sara', 'Sara'], ['im_nicola', 'Nicola']] },
+  pt: { name: 'Brazilian Portuguese', locale: 'pt-BR', pack: 'en', voices: [
+    ['pf_dora', 'Dora'], ['pm_alex', 'Alex'], ['pm_santa', 'Santa'],
+  ] },
+  ru: { name: 'Russian', locale: 'ru-RU', pack: 'ru', voices: [
+    ['xenia', 'Xenia'], ['baya', 'Baya'], ['kseniya', 'Kseniya'], ['aidar', 'Aidar'], ['eugene', 'Eugene'],
+  ] },
+};
+
+function localLanguage(value) {
+  if (typeof value !== 'string') return '';
+  const primary = value.trim().toLowerCase().split(/[-_]/, 1)[0];
+  const aliases = { eng: 'en', spa: 'es', fra: 'fr', fre: 'fr', ita: 'it', por: 'pt', rus: 'ru' };
+  const language = Object.hasOwn(aliases, primary) ? aliases[primary] : primary;
+  return Object.hasOwn(VOICE_LANGUAGES, language) ? language : '';
+}
 
 const GPU_MODEL_FILE = {
   name: 'kokoro-v1.0.fp16-gpu.onnx',
@@ -146,15 +173,15 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
     const marker = readMarker();
     if (marker?.version === 2) return marker.languages || {};
     if (marker?.version !== 1) return {};
-    return Object.fromEntries(Object.keys(LANGUAGES).map(language => [
+    return Object.fromEntries(Object.keys(PACKS).map(language => [
       language, { cuda: Boolean(marker.cuda), installedAt: marker.installedAt },
     ]));
   };
 
-  const languageStatus = () => {
+  const packStatus = () => {
     const entries = installedEntries();
     const hasPython = fs.existsSync(venvPython);
-    return Object.fromEntries(Object.entries(LANGUAGES).map(([language, spec]) => {
+    return Object.fromEntries(Object.entries(PACKS).map(([language, spec]) => {
       const entry = entries[language];
       const installed = Boolean(hasPython && entry && spec.models.every(hasModel));
       const gpuEnabled = installed && Boolean(entry.cuda) && (language !== 'en' || hasModel(GPU_MODEL_FILE));
@@ -169,11 +196,14 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
     fs.renameSync(temp, readyMarker);
   };
 
-  const isInstalled = () => Object.values(languageStatus()).some(entry => entry.installed);
+  const isInstalled = () => Object.values(packStatus()).some(entry => entry.installed);
 
   const getStatus = () => {
-    const languages = languageStatus();
-    const installed = Object.values(languages).filter(entry => entry.installed);
+    const packs = packStatus();
+    const languages = Object.fromEntries(Object.entries(VOICE_LANGUAGES).map(([language, spec]) => [
+      language, { ...spec, ...packs[spec.pack] },
+    ]));
+    const installed = Object.values(packs).filter(entry => entry.installed);
     return {
       languages,
       installed: installed.length > 0,
@@ -207,8 +237,8 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
   };
 
   const ensureWorker = async () => {
-    const languages = languageStatus();
-    if (!Object.values(languages).some(entry => entry.installed)) {
+    const packs = packStatus();
+    if (!Object.values(packs).some(entry => entry.installed)) {
       throw new Error('Install a local voice first.');
     }
     if (worker && workerReady) {
@@ -219,7 +249,7 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
       return current;
     }
     killWorker();
-    const devices = Object.values(languages).map(entry => {
+    const devices = [packs.en, packs.ru].map(entry => {
       if (!entry.installed) return 'off';
       return entry.gpuEnabled ? 'cuda' : 'cpu';
     });
@@ -278,7 +308,7 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
     return proc;
   };
 
-  const speak = async ({ text, enVoice, ruVoice, speed }) => {
+  const speak = async ({ text, language, voice, enVoice, ruVoice, speed }) => {
     const proc = await ensureWorker();
     const id = nextReqId++;
     bumpIdle();
@@ -294,7 +324,7 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
         reject: err => { clearTimeout(timer); reject(err); },
       });
       try {
-        proc.stdin.write(`${JSON.stringify({ id, text, enVoice, ruVoice, speed })}\n`);
+        proc.stdin.write(`${JSON.stringify({ id, text, language, voice, enVoice, ruVoice, speed })}\n`);
       } catch (err) {
         clearTimeout(timer);
         pending.delete(id);
@@ -336,10 +366,11 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
   };
 
   const install = (language, onUpdate) => {
-    if (!Object.hasOwn(LANGUAGES, language)) throw new Error('Choose English or Russian.');
+    const pack = VOICE_LANGUAGES[localLanguage(language)]?.pack;
+    if (!pack) throw new Error('Choose a supported language.');
     return runInstall(async setStage => {
-      if (languageStatus()[language].installed) return;
-      const spec = LANGUAGES[language];
+      if (packStatus()[pack].installed) return;
+      const spec = PACKS[pack];
       fs.mkdirSync(modelsDir, { recursive: true });
       if (!fs.existsSync(venvPython)) {
         setStage('Checking Python 3.10+…', 2);
@@ -349,17 +380,17 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
         await runCommand(py.cmd, [...py.prefix, '-m', 'venv', venvDir], { signal });
       }
 
-      setStage(`Installing ${spec.engine} for ${spec.name}…`, 25);
-      const packages = language === 'en'
+      setStage(pack === 'en' ? 'Installing Kokoro…' : 'Installing Silero for Russian…', 25);
+      const packages = pack === 'en'
         ? ['kokoro-onnx']
         : ['torch', 'numpy', '--index-url', 'https://download.pytorch.org/whl/cpu'];
       await runCommand(venvPython, ['-m', 'pip', 'install', '--no-input', ...packages], { signal });
       for (const [index, model] of spec.models.entries()) {
         await fetchModel(model, setStage, 55 + index * 20, 20);
       }
-      setStage(`Checking ${spec.engine}…`, 97);
+      setStage(`Checking ${spec.name} voices…`, 97);
       await runCommand(venvPython, ['-c', `import ${spec.module}, numpy`], { signal });
-      writeLanguage(language, { cuda: false, installedAt: new Date().toISOString() });
+      writeLanguage(pack, { cuda: false, installedAt: new Date().toISOString() });
       killWorker();
       setStage(`${spec.name} voices are ready`, 100);
     }, onUpdate);
@@ -367,7 +398,7 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
 
   const installGpu = onUpdate => runInstall(async setStage => {
     if (!getGpuName()) throw new Error('No NVIDIA CUDA GPU was detected.');
-    const installed = languageStatus();
+    const installed = packStatus();
     if (!Object.values(installed).some(entry => entry.installed)) {
       throw new Error('Install a local voice before enabling GPU acceleration.');
     }
@@ -396,4 +427,4 @@ function createLocalTtsManager({ dataDirectory, workerScript, signal }) {
   return { getStatus, isInstalled, install, installGpu, speak, dispose: killWorker };
 }
 
-module.exports = { createLocalTtsManager, MODEL_FILES };
+module.exports = { createLocalTtsManager, localLanguage, VOICE_LANGUAGES, MODEL_FILES };

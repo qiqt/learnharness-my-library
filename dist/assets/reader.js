@@ -446,64 +446,104 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
   const ttsEngineSelect = el(doc, 'select', 'mylib-select');
   ttsEngineSelect.setAttribute('aria-label', 'Speech engine');
 
-  const EN_VOICES = [
-    ['af_heart', 'EN: Heart (F)'],
-    ['af_bella', 'EN: Bella (F)'],
-    ['af_nicole', 'EN: Nicole (F)'],
-    ['af_sky', 'EN: Sky (F)'],
-    ['am_michael', 'EN: Michael (M)'],
-    ['am_adam', 'EN: Adam (M)'],
-    ['bf_emma', 'EN: Emma UK (F)'],
-    ['bm_george', 'EN: George UK (M)'],
-  ];
-  const RU_VOICES = [
-    ['xenia', 'RU: Xenia (F)'],
-    ['baya', 'RU: Baya (F)'],
-    ['kseniya', 'RU: Kseniya (F)'],
-    ['aidar', 'RU: Aidar (M)'],
-    ['eugene', 'RU: Eugene (M)'],
-  ];
-
-  const ttsEnSelect = el(doc, 'select', 'mylib-select');
-  ttsEnSelect.setAttribute('aria-label', 'English Kokoro voice');
-  for (const [val, label] of EN_VOICES) {
-    const opt = el(doc, 'option', '', label);
-    opt.value = val;
-    ttsEnSelect.append(opt);
-  }
-  ttsEnSelect.hidden = true;
-  ttsEnSelect.addEventListener('change', () => {
-    tts.clearCache();
-    ctx.call('settings-set', { ttsEnVoice: ttsEnSelect.value }).catch(() => {});
-  });
-
-  const ttsRuSelect = el(doc, 'select', 'mylib-select');
-  ttsRuSelect.setAttribute('aria-label', 'Russian Silero voice');
-  for (const [val, label] of RU_VOICES) {
-    const opt = el(doc, 'option', '', label);
-    opt.value = val;
-    ttsRuSelect.append(opt);
-  }
-  ttsRuSelect.hidden = true;
-  ttsRuSelect.addEventListener('change', () => {
-    tts.clearCache();
-    ctx.call('settings-set', { ttsRuVoice: ttsRuSelect.value }).catch(() => {});
-  });
-
   let localTtsStatus = { languages: {}, installed: false, installing: false };
   let installPollTimer = 0;
   let installingLanguage = null;
+  let readingLanguage = 'auto';
+  let bookLanguage = '';
+  let localVoices = {};
+
+  const languageFor = text => readingLanguage !== 'auto' ? readingLanguage : bookLanguage || localVoiceLanguage(text);
+  const controlLanguage = () => {
+    if (readingLanguage !== 'auto' || bookLanguage) return languageFor('');
+    const text = mode === 'pdf' ? pdfSlots.get(position)?.textLayer : stage.querySelector('.mylib-text, .mylib-ebook');
+    return languageFor(text?.textContent?.slice(0, 1000) || '');
+  };
+  const readingLanguageSelect = el(doc, 'select', 'mylib-select');
+  readingLanguageSelect.setAttribute('aria-label', 'Reading language');
+  const readingLanguageLabel = el(doc, 'label', 'mylib-tts-setting');
+  readingLanguageLabel.append(el(doc, 'span', 'mylib-meta', 'Reading language'), readingLanguageSelect);
+
+  const localVoiceSelect = el(doc, 'select', 'mylib-select');
+  localVoiceSelect.setAttribute('aria-label', 'Local voice');
+  const localVoiceNotice = el(doc, 'span', 'mylib-meta');
+  localVoiceNotice.hidden = true;
+
+  const syncReadingLanguage = () => {
+    const name = localTtsStatus.languages?.[bookLanguage]?.name;
+    const auto = el(doc, 'option', '', name ? `Use book language · ${name}` : 'Automatic');
+    auto.value = 'auto';
+    readingLanguageSelect.replaceChildren(auto);
+    for (const [language, spec] of Object.entries(localTtsStatus.languages || {})) {
+      const option = el(doc, 'option', '', spec.name);
+      option.value = language;
+      readingLanguageSelect.append(option);
+    }
+    readingLanguageSelect.value = readingLanguage;
+  };
 
   const syncVoiceSelection = () => {
     const engine = ttsEngineSelect.value;
+    const language = controlLanguage();
+    const spec = localTtsStatus.languages?.[language];
     ttsVoiceSelect.hidden = engine !== 'system';
-    ttsEnSelect.hidden = engine !== 'local' || !localTtsStatus.languages?.en?.installed;
-    ttsRuSelect.hidden = engine !== 'local' || !localTtsStatus.languages?.ru?.installed;
+    localVoiceSelect.hidden = engine !== 'local' || !spec?.installed;
+    localVoiceNotice.hidden = engine !== 'local' || !spec || spec.installed;
+    localVoiceNotice.textContent = spec ? `Using a system voice for ${spec.name}` : '';
+    localVoiceSelect.replaceChildren();
+    if (spec?.installed) {
+      for (const [id, label] of spec.voices) {
+        const option = el(doc, 'option', '', label);
+        option.value = id;
+        localVoiceSelect.append(option);
+      }
+      const preferred = localVoices[language];
+      localVoiceSelect.value = spec.voices.some(([id]) => id === preferred) ? preferred : spec.voices[0][0];
+    }
     tts.setEngine(engine);
   };
 
+  readingLanguageSelect.addEventListener('change', async () => {
+    const previous = readingLanguage;
+    readingLanguage = readingLanguageSelect.value;
+    readingLanguageSelect.disabled = true;
+    syncVoiceSelection();
+    tts.refreshVoice();
+    try {
+      await ctx.call('reader-language', { key, language: readingLanguage });
+    } catch (error) {
+      readingLanguage = previous;
+      readingLanguageSelect.value = previous;
+      syncVoiceSelection();
+      tts.refreshVoice();
+      if (live()) fail(error);
+    } finally {
+      readingLanguageSelect.disabled = false;
+    }
+  });
+
+  localVoiceSelect.addEventListener('change', async () => {
+    const language = controlLanguage();
+    const voice = localVoiceSelect.value;
+    const previous = localVoices[language];
+    localVoices[language] = voice;
+    localVoiceSelect.disabled = true;
+    try {
+      await ctx.call('settings-set', { ttsLocalVoice: { language, voice } });
+      if (live()) tts.refreshVoice();
+    } catch (error) {
+      localVoices[language] = previous;
+      syncVoiceSelection();
+      if (live()) fail(error);
+    } finally {
+      localVoiceSelect.disabled = false;
+    }
+  });
+
   const syncVoiceInstallButton = () => {
     installVoicesBtn.disabled = installLanguageSelect.disabled || !installLanguageSelect.value;
+    const spec = localTtsStatus.languages?.[installLanguageSelect.value];
+    installNote.hidden = !spec || spec.pack !== 'en' || installLanguageSelect.disabled;
   };
 
   const syncTtsControls = () => {
@@ -527,12 +567,12 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     ttsEngineSelect.value = allowed.includes(prev) ? prev : allowed[0];
     ttsEngineSelect.hidden = allowed.length <= 1;
     const selection = installLanguageSelect.value;
-    const available = VOICE_LANGUAGES.filter(([language]) => !localTtsStatus.languages?.[language]?.installed);
+    const available = Object.entries(localTtsStatus.languages || {}).filter(([, spec]) => !spec.installed);
     const placeholder = el(doc, 'option', '', 'Add a language…');
     placeholder.value = '';
     installLanguageSelect.replaceChildren(placeholder);
-    for (const [language, label] of available) {
-      const option = el(doc, 'option', '', label);
+    for (const [language, spec] of available) {
+      const option = el(doc, 'option', '', `${spec.name} (${spec.pack === 'en' ? 'Kokoro' : 'Silero'})`);
       option.value = language;
       installLanguageSelect.append(option);
     }
@@ -549,6 +589,7 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     ttsGpuBtn.textContent = localTtsStatus.installing && installingLanguage === 'gpu'
       ? `${localTtsStatus.stage || 'Enabling GPU…'} ${localTtsStatus.progress || 0}%`
       : 'Enable GPU (CUDA)';
+    syncReadingLanguage();
     syncVoiceSelection();
   };
 
@@ -574,7 +615,7 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
       } else if (st.languages?.[completed]?.installed) {
         ttsEngineSelect.value = 'local';
         syncVoiceSelection();
-        tell(completed === 'en' ? 'English voices are ready.' : 'Russian voices are ready.');
+        tell(st.languages[completed].pack === 'en' ? 'Kokoro voices are ready.' : 'Russian voices are ready.');
       }
     }).catch(error => {
       if (live()) fail(error);
@@ -595,14 +636,17 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     }
   };
 
-  const VOICE_LANGUAGES = [['en', 'English (Kokoro)'], ['ru', 'Russian (Silero)']];
   const installLanguageSelect = el(doc, 'select', 'mylib-select');
   installLanguageSelect.setAttribute('aria-label', 'Language to install');
+  installLanguageSelect.setAttribute('aria-describedby', 'mylib-voice-download-note');
   installLanguageSelect.addEventListener('change', syncVoiceInstallButton);
   const installVoicesBtn = button('Install voices', () => {
     if (installLanguageSelect.value) return startVoiceInstall('tts-local-install', installLanguageSelect.value);
   }, 'mylib-btn');
   installVoicesBtn.disabled = true;
+  const installNote = el(doc, 'span', 'mylib-meta', 'One download for all five Kokoro languages.');
+  installNote.id = 'mylib-voice-download-note';
+  installNote.hidden = true;
 
   const ttsGpuBtn = button('Enable GPU (CUDA)', () => startVoiceInstall('tts-local-install-gpu', 'gpu'), 'mylib-btn');
   ttsGpuBtn.title = 'Use an NVIDIA GPU for installed local voices';
@@ -617,7 +661,9 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
   // Collapse voice settings on narrow screens.
   let ttsMoreOpen = (win.innerWidth || 1200) > 860;
   const ttsMore = el(doc, 'div', 'mylib-tts-more');
-  ttsMore.append(ttsEngineSelect, ttsEnSelect, ttsRuSelect, ttsVoiceSelect, installLanguageSelect, installVoicesBtn, ttsGpuBtn);
+  const voiceInstaller = el(doc, 'div', 'mylib-tts-setting');
+  voiceInstaller.append(installLanguageSelect, installVoicesBtn);
+  ttsMore.append(readingLanguageLabel, ttsEngineSelect, localVoiceSelect, ttsVoiceSelect, localVoiceNotice, voiceInstaller, ttsGpuBtn, installNote);
   const ttsMoreBtn = button('▾ Voices', () => {
     ttsMoreOpen = !ttsMoreOpen;
     syncTtsMore();
@@ -679,11 +725,10 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
       savedTtsSentence = idx;
       savePosition(true);
     },
-    hasLocalVoice: text => Boolean(localTtsStatus.languages?.[localVoiceLanguage(text)]?.installed),
+    getSpeechLocale: text => localTtsStatus.languages?.[languageFor(text)]?.locale,
+    hasLocalVoice: text => Boolean(localTtsStatus.languages?.[languageFor(text)]?.installed),
     speakNeural: (text, speed, engine) => ctx.call('tts-speak', {
-      text, speed, engine,
-      enVoice: ttsEnSelect.value,
-      ruVoice: ttsRuSelect.value,
+      text, speed, engine, language: languageFor(text),
     }),
     onStateChange: st => {
       if (!live()) return;
@@ -704,6 +749,7 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     root.classList.toggle('has-tts', !ttsBar.hidden);
     if (!ttsBar.hidden) {
       populateVoices();
+      syncVoiceSelection();
       syncTtsMore();
     } else {
       tts.stop();
@@ -1882,8 +1928,9 @@ export function mountReader({ root, ctx, key, signal, startLesson, sendToExistin
     title.title = info.title;
     highlights = Array.isArray(info.highlights) ? info.highlights : [];
     localTtsStatus = info.localTts || localTtsStatus;
-    if (info.ttsEnVoice) ttsEnSelect.value = info.ttsEnVoice;
-    if (info.ttsRuVoice) ttsRuSelect.value = info.ttsRuVoice;
+    readingLanguage = info.readingLanguage || 'auto';
+    bookLanguage = info.bookLanguage || '';
+    localVoices = info.localVoices || {};
     syncTtsControls();
     if (localTtsStatus.installing) pollLocalInstall();
 

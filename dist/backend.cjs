@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 const { loadEbook } = require('./book-parser.cjs');
-const { createLocalTtsManager } = require('./local-tts.cjs');
+const { createLocalTtsManager, localLanguage, VOICE_LANGUAGES } = require('./local-tts.cjs');
 
 const BOOK_EXT = new Set(['.pdf', '.epub', '.fb2', '.djvu', '.mobi', '.azw3']);
 const EBOOK_EXT = new Set(['.epub', '.fb2']);
@@ -324,6 +324,11 @@ exports.activate = ctx => {
     dataDirectory: ctx.dataDirectory,
     workerScript: path.join(__dirname, 'tts-worker.py'),
     signal: ctx.signal,
+  });
+  const localVoices = settings => ({
+    ...settings.ttsLocalVoices,
+    en: settings.ttsEnVoice || 'af_heart',
+    ru: settings.ttsRuVoice || 'xenia',
   });
   const getInbox = () => { const list = readJson(inboxFile, []); return Array.isArray(list) ? list : []; };
   const getProgress = () => { const data = readJson(progressFile, {}); return data && typeof data === 'object' ? data : {}; };
@@ -705,12 +710,13 @@ exports.activate = ctx => {
       readerPos: row && row.readerPos, readerUnit: row && row.readerUnit,
       readerScroll: row && typeof row.readerScroll === 'number' ? row.readerScroll : 0,
       ttsSentence: row && Number.isInteger(row.ttsSentence) ? row.ttsSentence : 0,
+      readingLanguage: localLanguage(getReaderState().ttsLanguages?.[item.id]) || 'auto',
+      bookLanguage: '',
       taughtPos: row && row.maxPos, taughtUnit: row && row.unit,
       highlights: itemHighlights,
       ttsConfigured: Boolean(settings.ttsUrl && settings.ttsUrl.trim()),
       ttsVoice: settings.ttsVoice || 'af_heart',
-      ttsEnVoice: settings.ttsEnVoice || 'af_heart',
-      ttsRuVoice: settings.ttsRuVoice || 'xenia',
+      localVoices: localVoices(settings),
       localTts: localTts.getStatus(),
     };
     if (item.pdfPath) info.pdf = { size: fs.statSync(item.pdfPath).size };
@@ -718,6 +724,7 @@ exports.activate = ctx => {
       try {
         const book = loadEbook(item.ebookPath);
         info.ebook = { format: book.format, unit: book.unit, total: book.total, outline: book.outline };
+        info.bookLanguage = localLanguage(book.language);
       } catch { /* fall back to text copy if ebook fails */ }
     }
     if (item.textPath) {
@@ -840,6 +847,18 @@ exports.activate = ctx => {
     return { query: rawQuery, unit: 'page', hits: [], total: 0, searchable: false };
   });
 
+  ctx.handle('reader-language', input => {
+    const item = itemFor(input?.key);
+    const language = input.language === 'auto' ? 'auto' : localLanguage(input.language);
+    if (!language) throw new Error('Choose a supported reading language.');
+    const readerState = getReaderState();
+    const ttsLanguages = { ...readerState.ttsLanguages };
+    if (language === 'auto') delete ttsLanguages[item.id];
+    else ttsLanguages[item.id] = language;
+    writeJson(readerStateFile, { ...readerState, ttsLanguages });
+    return { language };
+  });
+
   ctx.handle('reader-position', input => {
     const item = itemFor(input && input.key);
     const position = Number(input.position), total = Number(input.total);
@@ -957,8 +976,10 @@ exports.activate = ctx => {
     const requestedEngine = input && input.engine;
 
     if (requestedEngine === 'local' || (!requestedEngine && localTts.isInstalled())) {
+      const language = localLanguage(input?.language);
       return localTts.speak({
-        text,
+        text, language,
+        voice: localVoices(settings)[language],
         enVoice: String((input && input.enVoice) || settings.ttsEnVoice || 'af_heart'),
         ruVoice: String((input && input.ruVoice) || settings.ttsRuVoice || 'xenia'),
         speed,
@@ -1061,6 +1082,15 @@ exports.activate = ctx => {
     if (input && typeof input.ttsVoice === 'string') next.ttsVoice = input.ttsVoice.trim() || 'af_heart';
     if (input && typeof input.ttsEnVoice === 'string') next.ttsEnVoice = input.ttsEnVoice.trim() || 'af_heart';
     if (input && typeof input.ttsRuVoice === 'string') next.ttsRuVoice = input.ttsRuVoice.trim() || 'xenia';
+    if (input?.ttsLocalVoice) {
+      const { language, voice } = input.ttsLocalVoice;
+      if (!Object.hasOwn(VOICE_LANGUAGES, language) || !VOICE_LANGUAGES[language].voices.some(([id]) => id === voice)) {
+        throw new Error('Choose a voice for that language.');
+      }
+      if (language === 'en') next.ttsEnVoice = voice;
+      else if (language === 'ru') next.ttsRuVoice = voice;
+      else next.ttsLocalVoices = { ...current.ttsLocalVoices, [language]: voice };
+    }
     writeJson(settingsFile, next);
     scanCache = null;
     changed();

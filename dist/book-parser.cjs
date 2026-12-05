@@ -357,6 +357,8 @@ function parseEpub(filePath) {
   if (!opfPath) throw new Error('EPUB has no package (.opf) file.');
   const opfText = zip.readText(opfPath);
   if (!opfText) throw new Error('Could not read EPUB package file.');
+  const metadata = /<metadata\b[^>]*>([\s\S]*?)<\/metadata>/i.exec(opfText)?.[1] || '';
+  const language = cleanInlineText(/<(?:[\w.-]+:)?language\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?language>/i.exec(metadata)?.[1] || '');
 
   const manifest = new Map();
   let navPath = null;
@@ -475,6 +477,7 @@ function parseEpub(filePath) {
 
   return {
     format: 'epub',
+    language,
     unit: 'part',
     total: sections.length,
     sections,
@@ -590,6 +593,8 @@ function splitFb2Sections(bodyXml) {
 
 function parseFb2(filePath) {
   const xml = readFb2Text(filePath);
+  const titleInfo = /<title-info\b[^>]*>([\s\S]*?)<\/title-info>/i.exec(xml)?.[1] || '';
+  const language = cleanInlineText(/<lang\b[^>]*>([\s\S]*?)<\/lang>/i.exec(titleInfo)?.[1] || '');
   const binaries = new Map();
   const binRe = /<binary\b([^>]*)>([\s\S]*?)<\/binary>/gi;
   for (let m; (m = binRe.exec(xml));) {
@@ -663,6 +668,7 @@ function parseFb2(filePath) {
 
   return {
     format: 'fb2',
+    language,
     unit: 'part',
     total: sections.length,
     sections,

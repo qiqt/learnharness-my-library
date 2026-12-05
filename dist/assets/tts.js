@@ -1,6 +1,5 @@
 // Reads aloud with system voices or a speech service.
 
-const CYRILLIC_RE = /[А-Яа-яЁё]/;
 const MAX_CHUNK = 240;
 
 /** Split text into natural spoken sentences with [start, end] offsets into `text`. */
@@ -151,21 +150,18 @@ export function localVoiceLanguage(text) {
   return cyrillic > 0 && cyrillic >= latin ? 'ru' : 'en';
 }
 
-/** Pick the best matching system voice for the text's language (Russian vs English). */
-export function pickVoiceForText(voices, text, preferredUri) {
+/** Pick a system voice that matches the reading language. */
+export function pickVoiceForText(voices, locale, preferredUri) {
   if (!voices || !voices.length) return null;
-  const isCyrillic = CYRILLIC_RE.test(text);
   if (preferredUri && preferredUri !== 'auto') {
     const chosen = voices.find(v => v.voiceURI === preferredUri || v.name === preferredUri);
     if (chosen) return chosen;
   }
-  const wantPrefix = isCyrillic ? 'ru' : 'en';
-  const matching = voices.filter(v => (v.lang || '').toLowerCase().startsWith(wantPrefix));
-  if (matching.length) {
-    // Prefer Natural / Online / local high-quality voices if present.
-    return matching.find(v => /natural|neural|aria|guy|andrew|svetlana|dmitry/i.test(v.name)) || matching[0];
-  }
-  return voices[0];
+  const wanted = locale.toLowerCase();
+  const matching = voices.filter(v => v.lang?.toLowerCase().split('-')[0] === wanted.split('-')[0]);
+  const exact = matching.filter(v => v.lang.toLowerCase() === wanted);
+  const candidates = exact.length ? exact : matching;
+  return candidates.find(v => /natural|neural/i.test(v.name)) || candidates[0] || null;
 }
 
 /**
@@ -226,6 +222,12 @@ export function createTtsController(win, callbacks) {
     });
   };
 
+  const discardPrefetch = () => {
+    const queued = prefetchCache;
+    prefetchCache = null;
+    void queued?.promise.then(item => { if (item?.url) URL.revokeObjectURL(item.url); });
+  };
+
   const stopAudio = () => {
     if (win.speechSynthesis) {
       try { win.speechSynthesis.cancel(); } catch { /* ignore */ }
@@ -238,7 +240,7 @@ export function createTtsController(win, callbacks) {
       try { URL.revokeObjectURL(activeAudioUrl); } catch { /* ignore */ }
       activeAudioUrl = null;
     }
-    prefetchCache = null;
+    discardPrefetch();
   };
 
   const scrollIntoComfortZone = el => {
@@ -295,9 +297,10 @@ export function createTtsController(win, callbacks) {
     const utt = new win.SpeechSynthesisUtterance(sentence.text);
     utt.rate = rate;
     const voices = win.speechSynthesis.getVoices ? win.speechSynthesis.getVoices() : [];
-    const voice = pickVoiceForText(voices, sentence.text, voiceUri);
-    if (voice) { utt.voice = voice; utt.lang = voice.lang; }
-    else utt.lang = CYRILLIC_RE.test(sentence.text) ? 'ru-RU' : 'en-US';
+    const locale = callbacks.getSpeechLocale?.(sentence.text) || (localVoiceLanguage(sentence.text) === 'ru' ? 'ru-RU' : 'en-US');
+    const voice = pickVoiceForText(voices, locale, engine === 'system' ? voiceUri : 'auto');
+    if (voice) utt.voice = voice;
+    utt.lang = voice?.lang || locale;
 
     utt.onboundary = event => {
       if (token !== runToken || !playing) return;
@@ -327,9 +330,11 @@ export function createTtsController(win, callbacks) {
     const cacheKey = `${engine}|${sentence.text}|${rate}`;
     let item;
     if (prefetchCache && prefetchCache.key === cacheKey) {
-      item = await prefetchCache.promise;
+      const { promise } = prefetchCache;
       prefetchCache = null;
+      item = await promise;
     } else {
+      discardPrefetch();
       item = await getNeuralAudio(sentence.text, rate);
     }
     if (!item || !item.url) throw new Error('Could not generate neural TTS audio.');
@@ -472,6 +477,12 @@ export function createTtsController(win, callbacks) {
     emitState();
   };
 
+  const refreshVoice = () => {
+    if (paused) stop();
+    else if (playing) start(sentenceIndex);
+    else discardPrefetch();
+  };
+
   const jumpSentence = delta => {
     if (!playing) return;
     const next = Math.max(0, Math.min(sentences.length - 1, sentenceIndex + delta));
@@ -559,12 +570,13 @@ export function createTtsController(win, callbacks) {
       else emitState();
     },
     setEngine: next => {
-      engine = ['local', 'remote', 'system'].includes(next) ? next : 'system';
-      prefetchCache = null;
-      if (playing) start(sentenceIndex);
-      else emitState();
+      const selected = ['local', 'remote', 'system'].includes(next) ? next : 'system';
+      if (engine === selected) return;
+      engine = selected;
+      refreshVoice();
+      if (!playing) emitState();
     },
-    clearCache: () => { prefetchCache = null; },
+    refreshVoice,
     isPlaying: () => playing,
     isPaused: () => paused,
     dispose: () => { stop(); },
