@@ -6,6 +6,8 @@ Read PDFs, EPUBs, and FB2 books in LearnHarness. Search a book, save highlights 
 
 ![Library with a recently opened book, the inbox, and subject folders](docs/screenshots/library.png)
 
+![English reader showing a passage from A Field Guide to Tides and a saved highlight](docs/screenshots/reader-english.png)
+
 ![Reader using a French book’s language with the Siwis voice and a saved highlight](docs/screenshots/reader.png)
 
 ## Install
