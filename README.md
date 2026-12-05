@@ -17,6 +17,14 @@ There is no build step. When updating, replace `dist/`, keep `data/`, and restar
 - Use **Listen** to read aloud. The optional English Kokoro and Russian Silero voices require Python 3.10 or later and a model download. You can also configure an OpenAI-compatible speech service.
 - Use **Make flashcards** on your saved highlights with LearnHarness's Flashcards plugin enabled.
 
+## Requirements
+
+The ZIP is ready to install in LearnHarness. Reading, search, highlights, and notes need no separate runtime, model download, or API key. The plugin bundles PDF.js 6.3.289 for PDF rendering and text extraction, and includes its own EPUB and FB2 parser. Read-aloud can use voices already available on your system.
+
+If you install local voices from **Listen**, you'll need Python 3.10 or later. The installer downloads Kokoro v1.0 for English (`kokoro-onnx` with ONNX Runtime) and Silero v4 for Russian (PyTorch). You can also enter the URL of an OpenAI-compatible speech service and a key if the service requires one.
+
+When you use a passage in a lesson or generate flashcards, LearnHarness uses its configured model.
+
 ## Tests
 
 With Node.js 22 or later, run:
